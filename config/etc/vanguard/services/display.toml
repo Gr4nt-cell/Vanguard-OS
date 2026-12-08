@@ -1,3 +1,7 @@
+# The step-2 boot screen (status rows + touch test). The shell (shell.toml)
+# replaced it as the UI; only one of the two can own the screen.
+# image/build.sh --boot-screen turns this back on and the shell off.
 name = "display"
 exec = ["/usr/libexec/vanguard/vanguard-display"]
 restart = "always"
+enabled = false

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Boots a Vanguard root filesystem in QEMU (arm64 "virt" board with a
-# virtio GPU and tablet), to test init, services and the boot screen
+# virtio GPU and tablet), to test init, services and the shell
 # without the phone.
 #
 #   image/qemu-test.sh --kernel Image [--modules DIR] [--rootfs out/rootfs]

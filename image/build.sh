@@ -2,6 +2,8 @@
 # Builds a bootable Vanguard OS image for the Xiaomi 17 Pro Max.
 #
 #   image/build.sh --stock-boot ~/backup/boot.img
+#   image/build.sh --stock-boot ~/backup/boot.img --boot-screen
+#       (shows the step-2 boot screen instead of the shell)
 #
 # Output in out/:
 #   vanguard-boot.img  the phone's own (stock) kernel + the Vanguard ramdisk,
@@ -23,10 +25,12 @@ ALPINE_BRANCH=${ALPINE_BRANCH:-latest-stable}
 PACKAGES=${PACKAGES:-"wpa_supplicant iw iproute2 e2fsprogs"}
 STOCK_BOOT=""
 STOCK_INIT_BOOT=""
+BOOT_SCREEN=0
 
 usage() {
-	sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
 	echo "Options: --stock-boot FILE (required for the boot image)  --stock-init-boot FILE (optional)"
+	echo "         --boot-screen (step-2 boot screen instead of the shell)"
 	exit 2
 }
 
@@ -34,6 +38,7 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 	--stock-boot) STOCK_BOOT=$2; shift 2 ;;
 	--stock-init-boot) STOCK_INIT_BOOT=$2; shift 2 ;;
+	--boot-screen) BOOT_SCREEN=1; shift ;;
 	-h | --help) usage ;;
 	*) echo "unknown option $1"; usage ;;
 	esac
@@ -54,7 +59,7 @@ BOOTIMG=$ROOT/target/release/vg-bootimg
 step "Building Vanguard for the phone ($TARGET)"
 rustup target list --installed 2>/dev/null | grep -qx "$TARGET" || rustup target add "$TARGET"
 cargo build --manifest-path "$ROOT/Cargo.toml" --release --target "$TARGET" \
-	-p vg-init -p vg-display -p vg-netd -p vg-radiod -p vgctl
+	-p vg-init -p vg-display -p vg-shell -p vg-netd -p vg-radiod -p vgctl
 BIN=$ROOT/target/$TARGET/release
 
 step "Fetching Alpine Linux ($ALPINE_BRANCH, aarch64)"
@@ -99,11 +104,16 @@ $SUDO "$APK" --root "$RFS" --arch aarch64 --no-scripts --update-cache \
 
 $SUDO install -D -m 755 "$BIN/vanguard-init" "$RFS/init"
 $SUDO install -D -m 755 "$BIN/vanguard-init" "$RFS/sbin/vanguard-init"
-for b in vanguard-display vanguard-netd vanguard-radiod; do
+for b in vanguard-display vanguard-shell vanguard-netd vanguard-radiod; do
 	$SUDO install -D -m 755 "$BIN/$b" "$RFS/usr/libexec/vanguard/$b"
 done
 $SUDO install -D -m 755 "$BIN/vgctl" "$RFS/usr/bin/vgctl"
 $SUDO cp -R "$ROOT/config/." "$RFS/"
+if [ "$BOOT_SCREEN" = 1 ]; then
+	# Only one UI can own the screen: the boot screen instead of the shell.
+	$SUDO sed -i 's/^enabled = false/enabled = true/' "$RFS/etc/vanguard/services/display.toml"
+	echo 'enabled = false' | $SUDO tee -a "$RFS/etc/vanguard/services/shell.toml" >/dev/null
+fi
 # Private settings such as local/etc/vanguard/wifi.toml (git ignores local/).
 [ -d "$ROOT/local" ] && $SUDO cp -R "$ROOT/local/." "$RFS/"
 echo vanguard | $SUDO tee "$RFS/etc/hostname" >/dev/null

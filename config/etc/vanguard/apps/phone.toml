@@ -1,0 +1,8 @@
+# Phone: Grant's dialer (Gr4nt-cell/ios-dialer), ported to Vanguard in step 4.
+id = "phone"
+name = "Phone"
+icon = "phone"
+colors = ["#43e695", "#0f9b58"]
+exec = ["/usr/bin/vanguard-dialer"]
+dock = true
+order = 10

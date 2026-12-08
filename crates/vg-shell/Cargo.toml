@@ -1,0 +1,25 @@
+[package]
+name = "vg-shell"
+description = "vanguard-shell: Vanguard's lock screen, home screen and app switcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "vanguard-shell"
+path = "src/main.rs"
+
+[dependencies]
+vg-gfx.workspace = true
+serde.workspace = true
+toml.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+# The phone binary drives the panel and touchscreen directly.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+vg-sys.workspace = true
+vg-panel.workspace = true

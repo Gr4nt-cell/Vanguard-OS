@@ -1,6 +1,23 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
+# Plain `cargo build` (and the phone build in CI) skips the desktop runner:
+# it opens windows, so it is built for the computer only
+# (`cargo run -p vg-shell-desktop`, or `--workspace`).
+default-members = [
+  "crates/vg-bootimg",
+  "crates/vg-display",
+  "crates/vg-gfx",
+  "crates/vg-init",
+  "crates/vg-lp",
+  "crates/vg-netd",
+  "crates/vg-panel",
+  "crates/vg-radiod",
+  "crates/vg-service",
+  "crates/vg-shell",
+  "crates/vg-sys",
+  "crates/vgctl",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,6 +33,9 @@ vg-sys = { path = "crates/vg-sys" }
 vg-service = { path = "crates/vg-service" }
 vg-lp = { path = "crates/vg-lp" }
 vg-bootimg = { path = "crates/vg-bootimg" }
+vg-panel = { path = "crates/vg-panel" }
+vg-gfx = { path = "crates/vg-gfx" }
+vg-shell = { path = "crates/vg-shell" }
 
 [profile.release]
 opt-level = "s"

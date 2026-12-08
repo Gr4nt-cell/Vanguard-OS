@@ -1,0 +1,9 @@
+[package]
+name = "vg-gfx"
+description = "Vanguard's software renderer: anti-aliased shapes, gradients, frosted glass, scaled images and text (Inter)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+fontdue = "0.9"

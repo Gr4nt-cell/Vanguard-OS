@@ -1,0 +1,6 @@
+id = "clock"
+name = "Clock"
+icon = "clock"
+colors = ["#323a52", "#0c0f19"]
+builtin = "clock"
+order = 40

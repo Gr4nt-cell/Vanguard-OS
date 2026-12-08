@@ -1,0 +1,10 @@
+[package]
+name = "vg-panel"
+description = "Screen output (DRM/KMS with an fbdev fallback) and evdev touch and button input, shared by the boot screen and the shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc.workspace = true
+vg-sys.workspace = true

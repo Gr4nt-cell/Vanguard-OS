@@ -12,3 +12,4 @@ path = "src/main.rs"
 [dependencies]
 libc.workspace = true
 vg-sys.workspace = true
+vg-panel.workspace = true

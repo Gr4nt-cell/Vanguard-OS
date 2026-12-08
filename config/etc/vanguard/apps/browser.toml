@@ -1,0 +1,8 @@
+# Browser: Aura (Gr4nt-cell/Aura-Browser), ported to Vanguard in step 4.
+id = "browser"
+name = "Aura"
+icon = "browser"
+colors = ["#62b4ff", "#4338f5"]
+exec = ["/usr/bin/aura-browser"]
+dock = true
+order = 20
