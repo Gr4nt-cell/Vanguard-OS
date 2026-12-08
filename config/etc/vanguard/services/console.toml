@@ -1,0 +1,6 @@
+# Root shell on the USB serial console. Bring-up only: anyone with a USB
+# cable and the unlocked phone gets root. Turn off before daily use.
+name = "console"
+exec = ["/bin/sh", "-l"]
+tty = "/dev/ttyGS0"
+restart = "always"

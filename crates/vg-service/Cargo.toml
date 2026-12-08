@@ -1,0 +1,10 @@
+[package]
+name = "vg-service"
+description = "Vanguard service definitions, start ordering and restart backoff"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+toml.workspace = true

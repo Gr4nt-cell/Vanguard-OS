@@ -1,0 +1,4 @@
+# Phone builds are fully static musl binaries, linked with the LLD that ships
+# with Rust, so no aarch64 cross toolchain is needed on the build machine.
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"

@@ -1,0 +1,5 @@
+# Modem settings for vanguard-radiod.
+remoteproc_names = ["modem", "mpss", "mss"]
+start = true
+power_on = []
+boot_timeout_secs = 60

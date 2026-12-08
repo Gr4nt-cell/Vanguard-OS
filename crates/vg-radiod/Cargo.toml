@@ -1,0 +1,16 @@
+[package]
+name = "vg-radiod"
+description = "vanguard-radiod: boots the modem and prepares binder for the radio service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vanguard-radiod"
+path = "src/main.rs"
+
+[dependencies]
+libc.workspace = true
+serde.workspace = true
+toml.workspace = true
+vg-sys.workspace = true

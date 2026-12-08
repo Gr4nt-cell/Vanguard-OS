@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Gr4nt-cell/Vanguard-OS"
+
+[workspace.dependencies]
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+vg-sys = { path = "crates/vg-sys" }
+vg-service = { path = "crates/vg-service" }
+vg-lp = { path = "crates/vg-lp" }
+vg-bootimg = { path = "crates/vg-bootimg" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -1,0 +1,10 @@
+[package]
+name = "vg-bootimg"
+description = "Android boot image (v3/v4) and initramfs (cpio newc) tools for building Vanguard images"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vg-bootimg"
+path = "src/main.rs"
