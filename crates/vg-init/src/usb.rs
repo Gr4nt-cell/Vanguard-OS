@@ -96,3 +96,30 @@ pub fn setup(cfg: &UsbConfig, wait: Duration) -> bool {
         }
     }
 }
+
+/// Sets up the gadget from a background thread as soon as a USB device
+/// controller appears, so the USB shell comes up while modules are still
+/// loading (or even if a later bring-up step hangs).
+pub fn spawn_watcher(cfg: UsbConfig) {
+    let _ = std::thread::Builder::new().name("usb".into()).spawn(move || {
+        let start = Instant::now();
+        let mut tries = 0;
+        while start.elapsed() < Duration::from_secs(300) {
+            if first_udc().is_some() {
+                tries += 1;
+                if setup(&cfg, Duration::ZERO) {
+                    let _ = vg_sys::status::set("usb", vg_sys::status::State::Up, "serial console on ttyGS0");
+                    return;
+                }
+                if tries >= 5 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            } else {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        warn!("usb: giving up on the USB console");
+        let _ = vg_sys::status::set("usb", vg_sys::status::State::Failed, "no USB device controller");
+    });
+}

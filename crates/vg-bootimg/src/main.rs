@@ -1,18 +1,19 @@
 //! `vg-bootimg`: inspect and build the boot images Vanguard is flashed or
 //! `fastboot boot`ed with.
 //!
-//!   vg-bootimg info <boot.img>
+//!   vg-bootimg info <boot.img | vendor_boot.img>
+//!   vg-bootimg vendor-ramdisk <vendor_boot.img> <out>
 //!   vg-bootimg extract-kernel <boot.img> <out>
 //!   vg-bootimg cpio <dir> <out.cpio>
 //!   vg-bootimg ls <ramdisk.cpio>
 //!   vg-bootimg pack --base <stock-boot.img> --ramdisk <cpio> [--cmdline "..."] [--append-cmdline "..."] -o <out.img>
 
 use std::process::ExitCode;
-use vg_bootimg::{compression, cpio, BootImage};
+use vg_bootimg::{compression, cpio, BootImage, VendorBoot};
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  vg-bootimg info <boot.img>\n  vg-bootimg extract-kernel <boot.img> <out>\n  vg-bootimg cpio <dir> <out.cpio>\n  vg-bootimg ls <ramdisk.cpio>\n  vg-bootimg pack --base <stock-boot.img> --ramdisk <cpio> [--cmdline STR] [--append-cmdline STR] -o <out.img>"
+        "usage:\n  vg-bootimg info <boot.img | vendor_boot.img>\n  vg-bootimg vendor-ramdisk <vendor_boot.img> <out>\n  vg-bootimg extract-kernel <boot.img> <out>\n  vg-bootimg cpio <dir> <out.cpio>\n  vg-bootimg ls <ramdisk.cpio>\n  vg-bootimg pack --base <stock-boot.img> --ramdisk <cpio> [--cmdline STR] [--append-cmdline STR] -o <out.img>"
     );
     ExitCode::from(2)
 }
@@ -21,13 +22,36 @@ fn run(args: &[String]) -> Result<(), String> {
     let err = |e: std::io::Error| e.to_string();
     match args.first().map(String::as_str) {
         Some("info") if args.len() == 2 => {
-            let img = BootImage::parse(&std::fs::read(&args[1]).map_err(err)?).map_err(err)?;
+            let bytes = std::fs::read(&args[1]).map_err(err)?;
+            if bytes.starts_with(b"VNDRBOOT") {
+                let v = VendorBoot::parse(&bytes).map_err(err)?;
+                println!(
+                    "vendor_boot    : header v{}, page size {}, name {:?}",
+                    v.header_version, v.page_size, v.name
+                );
+                println!("cmdline        : {:?}", v.cmdline);
+                println!(
+                    "vendor ramdisk : {} bytes in {} fragment(s), starts as {}",
+                    v.ramdisk.len(),
+                    v.fragments,
+                    compression(&v.ramdisk)
+                );
+                println!("dtb            : {} bytes", v.dtb_size);
+                return Ok(());
+            }
+            let img = BootImage::parse(&bytes).map_err(err)?;
             println!("header version : v{}", img.header_version);
             println!("os version     : {}", img.os_version_string());
             println!("cmdline        : {:?}", img.cmdline);
             println!("kernel         : {} bytes, {}", img.kernel.len(), compression(&img.kernel));
             println!("ramdisk        : {} bytes, {}", img.ramdisk.len(), compression(&img.ramdisk));
             println!("signature      : {} bytes", img.signature.len());
+            Ok(())
+        }
+        Some("vendor-ramdisk") if args.len() == 3 => {
+            let v = VendorBoot::parse(&std::fs::read(&args[1]).map_err(err)?).map_err(err)?;
+            std::fs::write(&args[2], &v.ramdisk).map_err(err)?;
+            println!("wrote {} ({} bytes, {})", args[2], v.ramdisk.len(), compression(&v.ramdisk));
             Ok(())
         }
         Some("extract-kernel") if args.len() == 3 => {

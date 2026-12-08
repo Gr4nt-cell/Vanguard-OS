@@ -123,6 +123,54 @@ impl BootImage {
     }
 }
 
+/// The parts of a `vendor_boot` image (header v3/v4) that matter for
+/// bring-up: the vendor ramdisk (first-stage kernel modules) and its cmdline.
+#[derive(Debug, Clone)]
+pub struct VendorBoot {
+    pub header_version: u32,
+    pub page_size: u32,
+    pub cmdline: String,
+    pub name: String,
+    pub ramdisk: Vec<u8>,
+    pub dtb_size: u32,
+    pub fragments: u32,
+}
+
+impl VendorBoot {
+    pub fn parse(img: &[u8]) -> io::Result<Self> {
+        if img.len() < 2128 || &img[..8] != b"VNDRBOOT" {
+            return Err(bad("not a vendor_boot image (missing VNDRBOOT magic)"));
+        }
+        let header_version = u32_at(img, 8)?;
+        let page_size = u32_at(img, 12)? as usize;
+        let ramdisk_size = u32_at(img, 24)? as usize;
+        let cmd = &img[28..28 + 2048];
+        let cmdline = String::from_utf8_lossy(&cmd[..cmd.iter().position(|b| *b == 0).unwrap_or(2048)]).to_string();
+        let name_raw = &img[2080..2096];
+        let name = String::from_utf8_lossy(&name_raw[..name_raw.iter().position(|b| *b == 0).unwrap_or(16)]).to_string();
+        let header_size = u32_at(img, 2096)? as usize;
+        let dtb_size = u32_at(img, 2100)?;
+        let fragments = if header_version >= 4 { u32_at(img, 2116)? } else { 1 };
+        if page_size == 0 || !(3..=4).contains(&header_version) {
+            return Err(bad(format!("unsupported vendor_boot header v{header_version}")));
+        }
+        let start = header_size.div_ceil(page_size) * page_size;
+        let ramdisk = img
+            .get(start..start + ramdisk_size)
+            .ok_or_else(|| bad("vendor_boot truncated"))?
+            .to_vec();
+        Ok(VendorBoot {
+            header_version,
+            page_size: page_size as u32,
+            cmdline,
+            name,
+            ramdisk,
+            dtb_size,
+            fragments,
+        })
+    }
+}
+
 /// Detects the compression of a ramdisk or kernel blob by its magic bytes.
 pub fn compression(b: &[u8]) -> &'static str {
     match b {
@@ -164,6 +212,27 @@ mod tests {
         v2[..8].copy_from_slice(BOOT_MAGIC);
         v2[40] = 2;
         assert!(BootImage::parse(&v2).is_err());
+    }
+
+    #[test]
+    fn parses_vendor_boot() {
+        let mut img = vec![0u8; 4096 * 3];
+        img[..8].copy_from_slice(b"VNDRBOOT");
+        img[8..12].copy_from_slice(&4u32.to_le_bytes());
+        img[12..16].copy_from_slice(&4096u32.to_le_bytes());
+        img[24..28].copy_from_slice(&6u32.to_le_bytes());
+        img[28..34].copy_from_slice(b"quiet ");
+        img[2080..2084].copy_from_slice(b"sm88");
+        img[2096..2100].copy_from_slice(&2128u32.to_le_bytes());
+        img[2116..2120].copy_from_slice(&2u32.to_le_bytes());
+        img[4096..4102].copy_from_slice(b"070701");
+        let v = VendorBoot::parse(&img).unwrap();
+        assert_eq!(
+            (v.header_version, v.fragments, v.name.as_str(), v.cmdline.as_str()),
+            (4, 2, "sm88", "quiet ")
+        );
+        assert_eq!(v.ramdisk, b"070701");
+        assert!(VendorBoot::parse(&[0u8; 4096]).is_err());
     }
 
     #[test]

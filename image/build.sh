@@ -1,16 +1,22 @@
 #!/usr/bin/env bash
 # Builds a bootable Vanguard OS image for the Xiaomi 17 Pro Max.
 #
-#   image/build.sh --stock-boot ~/backup/boot.img
+#   image/build.sh --stock-init-boot ~/backup/init_boot_a.img [--stage usb]
 #
 # Output in out/:
-#   vanguard-boot.img  the phone's own (stock) kernel + the Vanguard ramdisk,
-#                      for `fastboot boot` (runs from RAM, flashes nothing)
-#   ramdisk.cpio.gz    the Vanguard root filesystem (Alpine + Vanguard)
+#   vanguard-init_boot[-STAGE].img  Vanguard's ramdisk in the phone's init_boot
+#                      format (zstd, checked against the 8 MiB partition)
+#   vanguard-boot.img  stock kernel + Vanguard ramdisk for `fastboot boot`
+#                      (this phone's bootloader ignores it; kept for others)
+#   ramdisk.cpio       the Vanguard root filesystem (Alpine + Vanguard)
 #   rootfs/            the same tree, unpacked
 #
+# --stage usb         only vendor_boot modules + USB shell (first flash test)
+# --stage partitions  also mount vendor partitions and firmware, read-only
+# --stage full        everything (default)
+#
 # Needs: Linux (or WSL2 on Windows), rustup/cargo, curl, tar, gzip,
-# sha256sum, and sudo (Alpine's package tool must run as root).
+# sha256sum, zstd, and sudo (Alpine's package tool must run as root).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -23,10 +29,13 @@ ALPINE_BRANCH=${ALPINE_BRANCH:-latest-stable}
 PACKAGES=${PACKAGES:-"wpa_supplicant iw iproute2 e2fsprogs"}
 STOCK_BOOT=""
 STOCK_INIT_BOOT=""
+STAGE=full
+# Size of the phone's init_boot partition (Xiaomi 17 Pro Max: 8 MiB).
+INIT_BOOT_MAX=${INIT_BOOT_MAX:-8388608}
 
 usage() {
-	sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
-	echo "Options: --stock-boot FILE (required for the boot image)  --stock-init-boot FILE (optional)"
+	sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+	echo "Options: --stock-init-boot FILE  --stock-boot FILE  --stage usb|partitions|full"
 	exit 2
 }
 
@@ -34,6 +43,7 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 	--stock-boot) STOCK_BOOT=$2; shift 2 ;;
 	--stock-init-boot) STOCK_INIT_BOOT=$2; shift 2 ;;
+	--stage) STAGE=$2; shift 2 ;;
 	-h | --help) usage ;;
 	*) echo "unknown option $1"; usage ;;
 	esac
@@ -42,7 +52,8 @@ done
 SUDO=""
 [ "$(id -u)" -eq 0 ] || SUDO=sudo
 step() { printf '\n==> %s\n' "$*"; }
-for tool in cargo curl tar gzip sha256sum; do
+case "$STAGE" in usb | partitions | full) ;; *) echo "--stage must be usb, partitions or full"; exit 2 ;; esac
+for tool in cargo curl tar gzip sha256sum zstd; do
 	command -v "$tool" >/dev/null || { echo "missing tool: $tool"; exit 1; }
 done
 mkdir -p "$OUT" "$CACHE"
@@ -109,12 +120,25 @@ $SUDO cp -R "$ROOT/config/." "$RFS/"
 echo vanguard | $SUDO tee "$RFS/etc/hostname" >/dev/null
 # The vendor ramdisk supplies /lib/modules; never ship our own there.
 $SUDO rm -rf "$RFS/lib/modules"
+# Trim what a phone RAM disk doesn't need (init_boot is only 8 MiB).
+$SUDO rm -rf "$RFS/usr/sbin/eapol_test" "$RFS/usr/share/man" "$RFS/usr/share/doc" "$RFS/usr/share/info" "$RFS/var/cache/apk"/*
+if [ "$STAGE" != full ]; then
+	# Early test image: stop bring-up at $STAGE, hang instead of rebooting on
+	# a kernel panic (so a hang and a reset look different), and run only
+	# the USB shell services.
+	printf '\n[bringup]\nstage = "%s"\nkernel_panic_reboot_secs = 0\n' "$STAGE" | $SUDO tee -a "$RFS/etc/vanguard/init.toml" >/dev/null
+	$SUDO rm -f "$RFS/etc/vanguard/services/display.toml" "$RFS/etc/vanguard/services/netd.toml" "$RFS/etc/vanguard/services/radiod.toml"
+fi
 
 step "Packing the ramdisk"
 $SUDO "$BOOTIMG" cpio "$RFS" "$OUT/ramdisk.cpio"
 $SUDO chown "$(id -u):$(id -g)" "$OUT/ramdisk.cpio"
-gzip -n -9 -f "$OUT/ramdisk.cpio"
-ls -lh "$OUT/ramdisk.cpio.gz"
+gzip -n -9 -c "$OUT/ramdisk.cpio" > "$OUT/ramdisk.cpio.gz"
+# The kernel accepts gzip, lz4 and zstd ramdisks; zstd is the smallest.
+zstd -q -19 -f "$OUT/ramdisk.cpio" -o "$OUT/ramdisk.cpio.zst"
+ls -lh "$OUT/ramdisk.cpio" "$OUT/ramdisk.cpio.gz" "$OUT/ramdisk.cpio.zst"
+SUFFIX=""
+[ "$STAGE" = full ] || SUFFIX="-$STAGE"
 
 if [ -n "$STOCK_BOOT" ]; then
 	step "Building out/vanguard-boot.img from $STOCK_BOOT"
@@ -125,12 +149,20 @@ if [ -n "$STOCK_BOOT" ]; then
 		--append-cmdline "rdinit=/sbin/vanguard-init" -o "$OUT/vanguard-boot.img"
 fi
 if [ -n "$STOCK_INIT_BOOT" ]; then
-	step "Building out/vanguard-init_boot.img from $STOCK_INIT_BOOT (fallback, see docs/BRINGUP.md)"
-	"$BOOTIMG" pack --base "$STOCK_INIT_BOOT" --ramdisk "$OUT/ramdisk.cpio.gz" -o "$OUT/vanguard-init_boot.img"
+	step "Building the init_boot image from $STOCK_INIT_BOOT"
+	"$BOOTIMG" info "$STOCK_INIT_BOOT"
+	IB=$OUT/vanguard-init_boot$SUFFIX.img
+	"$BOOTIMG" pack --base "$STOCK_INIT_BOOT" --ramdisk "$OUT/ramdisk.cpio.zst" -o "$IB"
+	SIZE=$(stat -c %s "$IB")
+	if [ "$SIZE" -gt "$INIT_BOOT_MAX" ]; then
+		echo "ERROR: $IB is $SIZE bytes, larger than the init_boot partition ($INIT_BOOT_MAX). Do not flash it."
+		rm -f "$IB"
+		exit 1
+	fi
+	echo "$IB is $SIZE bytes (init_boot holds $INIT_BOOT_MAX)"
 fi
-if [ -z "$STOCK_BOOT" ]; then
+if [ -z "$STOCK_BOOT" ] && [ -z "$STOCK_INIT_BOOT" ]; then
 	echo
-	echo "No --stock-boot given, so only the ramdisk was built."
-	echo "Pass the boot.img from your backup to get out/vanguard-boot.img."
+	echo "No --stock-init-boot given, so only the ramdisk was built."
 fi
 step "Done. Next: docs/BRINGUP.md"

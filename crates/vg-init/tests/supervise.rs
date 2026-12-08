@@ -52,12 +52,20 @@ fn runs_services_in_order_and_restarts_failures() {
     assert!(status.success());
     assert!(start.elapsed() < Duration::from_secs(20));
 
-    let order = std::fs::read_to_string(&out).unwrap();
-    assert_eq!(order, "a\nb\n");
+    // "after" orders starts, not completion, so check both ran and that the
+    // service table (kept in start order) lists a before b.
+    let mut ran: Vec<String> = std::fs::read_to_string(&out).unwrap().lines().map(String::from).collect();
+    ran.sort();
+    assert_eq!(ran, vec!["a", "b"]);
     assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 3);
     let table = std::fs::read_to_string(root.join("run/vanguard/services")).unwrap();
     assert!(table.contains("flaky stopped (exited with status 0) restarts=2"), "{table}");
     assert!(!table.contains("broken"), "{table}");
+    let names: Vec<&str> = table.lines().filter_map(|l| l.split(' ').next()).collect();
+    assert!(
+        names.iter().position(|n| *n == "a") < names.iter().position(|n| *n == "b"),
+        "{table}"
+    );
     std::fs::remove_dir_all(&root).unwrap();
 }
 

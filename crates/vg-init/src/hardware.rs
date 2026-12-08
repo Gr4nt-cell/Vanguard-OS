@@ -12,7 +12,7 @@
 //! Every step logs and carries on when it fails: a half-working phone with a
 //! USB shell is far more useful than one that stops at the first error.
 
-use crate::config::InitConfig;
+use crate::config::{InitConfig, Stage};
 use crate::usb;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -239,33 +239,90 @@ fn merge_links(src: &Path, dst: &Path) -> usize {
     n
 }
 
+/// Expands a trailing "/*" (e.g. system_dlkm keeps its modules in
+/// /system_dlkm/lib/modules/<kernel version>/).
+fn expand_dirs(dirs: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for d in dirs {
+        match d.strip_suffix("/*") {
+            Some(parent) => {
+                let mut subs: Vec<String> = std::fs::read_dir(parent)
+                    .map(|rd| {
+                        rd.flatten()
+                            .filter(|e| e.path().is_dir())
+                            .map(|e| e.path().display().to_string())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                subs.sort();
+                out.extend(subs);
+            }
+            None => out.push(d.clone()),
+        }
+    }
+    out
+}
+
+fn stage(name: &str) {
+    // Warning level so it also reaches the kernel console.
+    warn!("=== stage: {name} ===");
+}
+
 /// Runs the whole bring-up sequence. Only called when running as PID 1.
 pub fn bring_up(cfg: &InitConfig) {
     let params = BootParams::load();
     set_hostname(&cfg.hostname);
     info!(
-        "Vanguard OS init {} starting (slot {:?})",
+        "Vanguard OS init {} starting (slot {:?}, bring-up stage {:?})",
         env!("CARGO_PKG_VERSION"),
-        params.slot_suffix()
+        params.slot_suffix(),
+        cfg.bringup.stage
     );
 
+    if cfg.usb.serial_console {
+        usb::spawn_watcher(cfg.usb.clone());
+    }
+
+    stage("first-stage modules");
     load_modules(
-        &cfg.modules.dirs[..1.min(cfg.modules.dirs.len())],
+        &expand_dirs(&cfg.modules.dirs[..1.min(cfg.modules.dirs.len())]),
         &cfg.modules.blocklist,
         "first-stage",
     );
-    let mut usb_ok = cfg.usb.serial_console && usb::setup(&cfg.usb, std::time::Duration::from_secs(3));
+    if cfg.bringup.stage == Stage::Usb {
+        stage("done (usb only)");
+        let _ = vg_sys::status::set("init", vg_sys::status::State::Up, "stage usb: vendor_boot modules only");
+        return;
+    }
 
+    stage("partitions");
     mount_super_partitions(cfg, &params);
     mount_physical_partitions(cfg, &params);
     link_firmware(&cfg.firmware.search);
-
-    let rest = cfg.modules.dirs.get(1..).unwrap_or(&[]);
-    load_modules(rest, &cfg.modules.blocklist, "second-stage");
-
-    if cfg.usb.serial_console && !usb_ok {
-        usb_ok = usb::setup(&cfg.usb, std::time::Duration::from_secs(10));
+    if cfg.bringup.stage == Stage::Partitions {
+        stage("done (partitions)");
+        let _ = vg_sys::status::set("init", vg_sys::status::State::Up, "stage partitions: no vendor_dlkm modules");
+        return;
     }
-    let detail = if usb_ok { "usb console on ttyGS0" } else { "no usb console" };
-    let _ = vg_sys::status::set("init", vg_sys::status::State::Up, detail);
+
+    stage("second-stage modules");
+    let rest = expand_dirs(cfg.modules.dirs.get(1..).unwrap_or(&[]));
+    load_modules(&rest, &cfg.modules.blocklist, "second-stage");
+    stage("done (full)");
+    let _ = vg_sys::status::set("init", vg_sys::status::State::Up, "all stages done");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn expands_globs() {
+        let d = std::env::temp_dir().join(format!("vg-expand-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("6.12.69")).unwrap();
+        let dirs = vec![format!("{}/*", d.display()), "/plain".to_string()];
+        assert_eq!(
+            super::expand_dirs(&dirs),
+            vec![format!("{}/6.12.69", d.display()), "/plain".to_string()]
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }

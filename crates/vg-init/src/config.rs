@@ -15,13 +15,38 @@ pub struct InitConfig {
     pub modules: ModuleConfig,
     #[serde(default)]
     pub firmware: FirmwareConfig,
+    #[serde(default)]
+    pub bringup: BringupConfig,
+}
+
+/// How far hardware bring-up goes. Lower stages are for first tests on new
+/// hardware: "usb" only loads the vendor_boot modules and offers the USB shell,
+/// so everything else can be tried by hand from there.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum Stage {
+    Usb,
+    Partitions,
+    #[default]
+    Full,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BringupConfig {
+    #[serde(default)]
+    pub stage: Stage,
+    /// Written to /proc/sys/kernel/panic first thing. 0 makes a kernel panic
+    /// hang instead of rebooting, which tells a hang apart from a reset.
+    #[serde(default)]
+    pub kernel_panic_reboot_secs: Option<i32>,
 }
 
 fn default_hostname() -> String {
     "vanguard".into()
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UsbConfig {
     /// Expose a USB serial console (CDC ACM) so a computer can get a shell.
@@ -83,7 +108,12 @@ impl Default for PartitionConfig {
 }
 
 fn default_logical() -> Vec<String> {
-    vec!["vendor:/vendor".into(), "vendor_dlkm:/vendor_dlkm".into(), "odm:/odm".into()]
+    vec![
+        "vendor:/vendor".into(),
+        "vendor_dlkm:/vendor_dlkm".into(),
+        "system_dlkm:/system_dlkm".into(),
+        "odm:/odm".into(),
+    ]
 }
 
 fn default_physical() -> Vec<String> {
@@ -167,9 +197,13 @@ mod tests {
         let c: InitConfig = toml::from_str("").unwrap();
         assert_eq!(c.hostname, "vanguard");
         assert!(c.usb.serial_console);
-        assert_eq!(c.partitions.logical.len(), 3);
+        assert_eq!(c.partitions.logical.len(), 4);
+        assert_eq!(c.bringup.stage, Stage::Full);
         let c: InitConfig = toml::from_str("hostname = \"x\"\n[usb]\nserial_console = false\n[partitions]\nlogical = []\n").unwrap();
         assert!(!c.usb.serial_console && c.partitions.logical.is_empty() && c.hostname == "x");
         assert!(toml::from_str::<InitConfig>("hostnme = \"x\"").is_err());
+        let c: InitConfig = toml::from_str("[bringup]\nstage = \"usb\"\nkernel_panic_reboot_secs = 0\n").unwrap();
+        assert_eq!((c.bringup.stage, c.bringup.kernel_panic_reboot_secs), (Stage::Usb, Some(0)));
+        assert!(Stage::Usb < Stage::Partitions && Stage::Partitions < Stage::Full);
     }
 }

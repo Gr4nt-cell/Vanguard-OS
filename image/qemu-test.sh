@@ -41,6 +41,7 @@ fi
 # a super partition when --disk provides one.
 LOGICAL='logical = []'
 [ -n "$DISK" ] && LOGICAL='logical = ["vendor:/vendor", "vendor_dlkm:/vendor_dlkm", "odm:/odm"]'
+BRINGUP=$(sed -n '/^\[bringup\]/,$p' "$RFS/etc/vanguard/init.toml" 2>/dev/null || true)
 cat > "$WORK/rootfs/etc/vanguard/init.toml" <<TOML
 hostname = "vanguard-qemu"
 [usb]
@@ -48,6 +49,7 @@ serial_console = false
 [partitions]
 $LOGICAL
 physical = []
+$BRINGUP
 TOML
 # Serial shell on QEMU's console instead of USB.
 sed -i 's#/dev/ttyGS0#/dev/ttyAMA0#' "$WORK/rootfs/etc/vanguard/services/console.toml"

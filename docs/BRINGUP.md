@@ -1,9 +1,10 @@
 # First boot on the Xiaomi 17 Pro Max
 
-This runs Vanguard **from RAM** with `fastboot boot`. Nothing is written to
-the phone: the vendor partitions are mounted read-only (ext4 with journal
-replay off), user data is never mounted, and a normal reboot returns to
-HyperOS.
+Vanguard boots from the phone's `init_boot` partition (see "Flashing
+init_boot" below; `fastboot boot` turned out not to work on this phone).
+Only `init_boot` is written. The vendor partitions are mounted read-only
+(ext4 with journal replay off), user data is never mounted, and flashing
+the backup `init_boot` restores HyperOS.
 
 **Never relock the bootloader.** China models can't be unlocked again.
 
@@ -91,25 +92,42 @@ ls /sys/class/remoteproc/ /sys/class/net/ /dev/dri/ /dev/input/
 | Stays on the Xiaomi logo / black, but the USB shell works | Display driver didn't take our mode | Run the commands in step 5 |
 | Black screen and no USB device | Init didn't get far enough | We add an earlier debug path; nothing to fix on the phone |
 
-### Why the boot image sets `rdinit=`
+### Result on this phone: `fastboot boot` does not work
 
-Some bootloaders load Android's own ramdisk from `init_boot` even during
-`fastboot boot`, on top of ours, so Android's `/init` replaces Vanguard's.
-`vanguard-boot.img` therefore adds `rdinit=/sbin/vanguard-init` to the kernel
-command line: if our files are in memory at all, the kernel starts Vanguard
-instead of Android. If the phone still boots HyperOS with this image, the
-bootloader is dropping our ramdisk entirely, and the fallback below is next.
+Tested on HyperOS 4.0.6.0.XPBCNXM.D01: `fastboot boot` is accepted, but the
+bootloader ignores both the ramdisk and the command line of the image it is
+given (`/proc/cmdline` showed only Android's), and HyperOS starts. The image
+sets `rdinit=/sbin/vanguard-init` in case another bootloader loads both
+ramdisks, but on this phone the path is flashing `init_boot` instead.
 
-### Fallback: flashing `init_boot` (do not do this without checking first)
+### Flashing `init_boot` (ask in the project thread first)
 
-Phones that launched with Android 13 or later keep the first-stage ramdisk
-in a separate `init_boot` partition, and some bootloaders take the ramdisk
-from there even during `fastboot boot`. If that happens, the next try is to
-flash Vanguard's ramdisk to `init_boot` of the active slot. That is
-reversible (flash the backup `init_boot.img` back from fastboot), but it
-does write to the phone, so we will agree on it in the project thread first.
-`image/build.sh --stock-init-boot /path/to/backup/init_boot.img` already
-builds `out/vanguard-init_boot.img` for it.
+`init_boot` holds only Android's first-stage ramdisk. Replacing it with
+Vanguard's on the active slot boots Vanguard; flashing the backup back from
+fastboot undoes it. Fastboot itself lives in the bootloader, so it keeps
+working whatever Vanguard does.
+
+Build in stages. The first test only proves Vanguard starts and offers the
+USB shell; everything else can then be tried by hand from that shell:
+
+```
+image/build.sh --stock-init-boot /path/to/backup/init_boot_a.img --stage usb
+fastboot flash init_boot_a out/vanguard-init_boot-usb.img
+fastboot reboot
+```
+
+The build refuses to produce an image bigger than the 8 MiB partition. The
+`usb` stage also sets the kernel to hang rather than reboot on a panic, so
+"stuck on the logo" (a kernel panic) and "boot loop" (a reset) look different.
+
+To undo, from fastboot (Power + Volume down):
+
+```
+fastboot flash init_boot_a /path/to/backup/init_boot_a.img
+fastboot reboot
+```
+
+Then `--stage partitions`, then the full image.
 
 ## What is expected to need work
 
