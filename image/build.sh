@@ -74,8 +74,10 @@ APK=$CACHE/apk.static-$HOST_ARCH
 if [ ! -x "$APK" ]; then
 	IDX=$ALPINE_MIRROR/$ALPINE_BRANCH/main/$HOST_ARCH
 	curl -fsSL "$IDX/APKINDEX.tar.gz" -o "$CACHE/APKINDEX-$HOST_ARCH.tar.gz"
-	VER=$(tar -xzOf "$CACHE/APKINDEX-$HOST_ARCH.tar.gz" APKINDEX |
-		awk '/^P:/ { p = substr($0, 3) } /^V:/ && p == "apk-tools-static" { print substr($0, 3); exit }')
+	# Extract to a file first: piping tar into an awk that exits early kills
+	# tar with SIGPIPE, which `set -o pipefail` turns into a failed build.
+	tar -xzf "$CACHE/APKINDEX-$HOST_ARCH.tar.gz" -C "$CACHE" APKINDEX
+	VER=$(awk '/^P:/ { p = substr($0, 3) } /^V:/ && p == "apk-tools-static" { print substr($0, 3); exit }' "$CACHE/APKINDEX")
 	[ -n "$VER" ] || { echo "apk-tools-static not found for $HOST_ARCH"; exit 1; }
 	curl -fSL "$IDX/apk-tools-static-$VER.apk" -o "$CACHE/apk-tools-static.apk"
 	rm -rf "$CACHE/apk-x" && mkdir -p "$CACHE/apk-x"
@@ -90,6 +92,8 @@ mkdir -p "$RFS"
 $SUDO tar -xzf "$CACHE/$MINI_FILE" -C "$RFS"
 # Package scripts are skipped: they are aarch64 programs and this machine
 # may not run them. Nothing in this list needs them to work.
+# apk-tools 3 will not create its cache directory itself.
+mkdir -p "$CACHE/apk-cache"
 $SUDO "$APK" --root "$RFS" --arch aarch64 --no-scripts --update-cache \
 	--cache-dir "$CACHE/apk-cache" add $PACKAGES
 
@@ -115,7 +119,10 @@ ls -lh "$OUT/ramdisk.cpio.gz"
 if [ -n "$STOCK_BOOT" ]; then
 	step "Building out/vanguard-boot.img from $STOCK_BOOT"
 	"$BOOTIMG" info "$STOCK_BOOT"
-	"$BOOTIMG" pack --base "$STOCK_BOOT" --ramdisk "$OUT/ramdisk.cpio.gz" -o "$OUT/vanguard-boot.img"
+	# rdinit= makes the kernel start Vanguard even if the bootloader also
+	# loads Android's own ramdisk (from init_boot) on top of ours.
+	"$BOOTIMG" pack --base "$STOCK_BOOT" --ramdisk "$OUT/ramdisk.cpio.gz" \
+		--append-cmdline "rdinit=/sbin/vanguard-init" -o "$OUT/vanguard-boot.img"
 fi
 if [ -n "$STOCK_INIT_BOOT" ]; then
 	step "Building out/vanguard-init_boot.img from $STOCK_INIT_BOOT (fallback, see docs/BRINGUP.md)"

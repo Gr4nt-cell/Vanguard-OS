@@ -60,7 +60,7 @@ MON=$WORK/monitor.sock
 ARGS=(
 	-M virt -cpu cortex-a76 -smp 2 -m 1024
 	-kernel "$KERNEL" -initrd "$WORK/ramdisk.cpio"
-	-append "console=ttyAMA0 panic=-1 loglevel=6 androidboot.slot_suffix=_a"
+	-append "console=ttyAMA0 panic=-1 loglevel=6 androidboot.slot_suffix=_a ${QEMU_APPEND:-}"
 	-device virtio-gpu-pci,xres=600,yres=1304
 	-device virtio-tablet-pci
 	-monitor "unix:$MON,server,nowait"

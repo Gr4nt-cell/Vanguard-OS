@@ -91,6 +91,15 @@ ls /sys/class/remoteproc/ /sys/class/net/ /dev/dri/ /dev/input/
 | Stays on the Xiaomi logo / black, but the USB shell works | Display driver didn't take our mode | Run the commands in step 5 |
 | Black screen and no USB device | Init didn't get far enough | We add an earlier debug path; nothing to fix on the phone |
 
+### Why the boot image sets `rdinit=`
+
+Some bootloaders load Android's own ramdisk from `init_boot` even during
+`fastboot boot`, on top of ours, so Android's `/init` replaces Vanguard's.
+`vanguard-boot.img` therefore adds `rdinit=/sbin/vanguard-init` to the kernel
+command line: if our files are in memory at all, the kernel starts Vanguard
+instead of Android. If the phone still boots HyperOS with this image, the
+bootloader is dropping our ramdisk entirely, and the fallback below is next.
+
 ### Fallback: flashing `init_boot` (do not do this without checking first)
 
 Phones that launched with Android 13 or later keep the first-stage ramdisk

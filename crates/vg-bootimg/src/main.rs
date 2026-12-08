@@ -5,14 +5,14 @@
 //!   vg-bootimg extract-kernel <boot.img> <out>
 //!   vg-bootimg cpio <dir> <out.cpio>
 //!   vg-bootimg ls <ramdisk.cpio>
-//!   vg-bootimg pack --base <stock-boot.img> --ramdisk <cpio> [--cmdline "..."] -o <out.img>
+//!   vg-bootimg pack --base <stock-boot.img> --ramdisk <cpio> [--cmdline "..."] [--append-cmdline "..."] -o <out.img>
 
 use std::process::ExitCode;
 use vg_bootimg::{compression, cpio, BootImage};
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  vg-bootimg info <boot.img>\n  vg-bootimg extract-kernel <boot.img> <out>\n  vg-bootimg cpio <dir> <out.cpio>\n  vg-bootimg ls <ramdisk.cpio>\n  vg-bootimg pack --base <stock-boot.img> --ramdisk <cpio> [--cmdline STR] -o <out.img>"
+        "usage:\n  vg-bootimg info <boot.img>\n  vg-bootimg extract-kernel <boot.img> <out>\n  vg-bootimg cpio <dir> <out.cpio>\n  vg-bootimg ls <ramdisk.cpio>\n  vg-bootimg pack --base <stock-boot.img> --ramdisk <cpio> [--cmdline STR] [--append-cmdline STR] -o <out.img>"
     );
     ExitCode::from(2)
 }
@@ -48,7 +48,7 @@ fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("pack") => {
-            let (mut base, mut ramdisk, mut out, mut cmdline) = (None, None, None, None);
+            let (mut base, mut ramdisk, mut out, mut cmdline, mut append) = (None, None, None, None, None);
             let mut it = args[1..].iter();
             while let Some(a) = it.next() {
                 let v = it.next().ok_or(format!("{a} needs a value"))?;
@@ -56,6 +56,7 @@ fn run(args: &[String]) -> Result<(), String> {
                     "--base" => base = Some(v),
                     "--ramdisk" => ramdisk = Some(v),
                     "--cmdline" => cmdline = Some(v.clone()),
+                    "--append-cmdline" => append = Some(v.clone()),
                     "-o" => out = Some(v),
                     _ => return Err(format!("unknown option {a}")),
                 }
@@ -70,6 +71,13 @@ fn run(args: &[String]) -> Result<(), String> {
             img.signature.clear();
             if let Some(c) = cmdline {
                 img.cmdline = c;
+            }
+            if let Some(a) = append {
+                img.cmdline = if img.cmdline.is_empty() {
+                    a
+                } else {
+                    format!("{} {a}", img.cmdline)
+                };
             }
             img.header_version = img.header_version.max(4);
             std::fs::write(out, img.to_bytes().map_err(err)?).map_err(err)?;
