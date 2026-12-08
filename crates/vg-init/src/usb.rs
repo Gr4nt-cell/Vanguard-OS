@@ -47,6 +47,11 @@ pub fn setup(cfg: &UsbConfig, wait: Duration) -> bool {
         w(&format!("{GADGET}/idProduct"), &cfg.product_id)?;
         w(&format!("{GADGET}/bcdDevice"), "0x0100")?;
         w(&format!("{GADGET}/bcdUSB"), "0x0200")?;
+        // "Miscellaneous / IAD" class: tells Windows to group each function's
+        // interfaces, so the serial port and network show up without drivers.
+        w(&format!("{GADGET}/bDeviceClass"), "0xEF")?;
+        w(&format!("{GADGET}/bDeviceSubClass"), "0x02")?;
+        w(&format!("{GADGET}/bDeviceProtocol"), "0x01")?;
         let serial = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default();
         w(
             &format!("{GADGET}/strings/0x409/serialnumber"),
