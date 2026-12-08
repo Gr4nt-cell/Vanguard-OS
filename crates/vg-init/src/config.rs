@@ -134,18 +134,24 @@ pub struct ModuleConfig {
     #[serde(default)]
     pub blocklist: Vec<String>,
     /// List files read from the first directory (the vendor_boot ramdisk),
-    /// in order. On the Xiaomi 17 Pro Max the USB controller's modules are
-    /// only in modules.load.recovery (a superset of modules.load).
+    /// in order. The default is what Android's own first stage loads in a
+    /// normal boot. modules.load.recovery is a superset meant for recovery
+    /// and may hang a normal boot, so it is opt-in.
     #[serde(default = "default_first_stage_lists")]
     pub first_stage_lists: Vec<String>,
-    /// Modules loaded before anything else, with their modules.dep
-    /// dependencies, so the USB console comes up as early as possible.
+    /// USB controller modules (with their modules.dep dependencies). On the
+    /// Xiaomi 17 Pro Max they are only listed in modules.load.recovery.
     #[serde(default = "default_early")]
     pub early: Vec<String>,
+    /// Load `early` before the first-stage lists. Off by default: the USB
+    /// PHYs need the clocks, regulators and interconnects that
+    /// modules.load brings up, as in Android's own order.
+    #[serde(default)]
+    pub early_first: bool,
 }
 
 fn default_first_stage_lists() -> Vec<String> {
-    vec!["modules.load".into(), "modules.load.recovery".into()]
+    vec!["modules.load".into()]
 }
 
 /// The Xiaomi 17 Pro Max USB controller (a600000.dwc3): its PHYs and
@@ -172,6 +178,7 @@ impl Default for ModuleConfig {
             blocklist: Vec::new(),
             first_stage_lists: default_first_stage_lists(),
             early: default_early(),
+            early_first: false,
         }
     }
 }

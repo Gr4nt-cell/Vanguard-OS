@@ -5,7 +5,9 @@
 #
 # Output in out/:
 #   vanguard-init_boot[-STAGE].img  Vanguard's ramdisk in the phone's init_boot
-#                      format (zstd, checked against the 8 MiB partition)
+#                      format (same compression as the stock init_boot,
+#                      checked against the partition and the size the
+#                      bootloader loads)
 #   vanguard-boot.img  stock kernel + Vanguard ramdisk for `fastboot boot`
 #                      (this phone's bootloader ignores it; kept for others)
 #   ramdisk.cpio       the Vanguard root filesystem (Alpine + Vanguard)
@@ -14,13 +16,22 @@
 # --stage usb         only vendor_boot modules + USB shell (first flash test)
 # --stage partitions  also mount vendor partitions and firmware, read-only
 # --stage full        everything (default)
+# --tiny              USB shell only: init, vgctl and busybox (implies
+#                     --stage usb); about 1 MB, fits any init_boot
 # --probe POINT       reboot to fastboot on reaching POINT (start, mounts,
-#                     early-modules, first-stage, partitions, second-stage,
+#                     first-stage, early-modules, partitions, second-stage,
 #                     services): a phone that lands in fastboot proves Vanguard
 #                     got that far, with no screen or logs needed
+# --stock-vbmeta FILE the phone's vbmeta.img: refuse an init_boot larger than
+#                     the size the bootloader reads from the partition
+#
+# RAMDISK_COMP=auto (default) uses the stock init_boot ramdisk's format. The
+# bootloader puts our ramdisk right after the vendor_boot ramdisk, and the
+# kernel cannot unpack a gzip or zstd ramdisk that follows an lz4-legacy one
+# ("Initramfs unpacking failed: Decoding failed", then a panic).
 #
 # Needs: Linux (or WSL2 on Windows), rustup/cargo, curl, tar, gzip,
-# sha256sum, zstd, and sudo (Alpine's package tool must run as root).
+# sha256sum, zstd, lz4, and sudo (Alpine's package tool must run as root).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -30,17 +41,20 @@ TARGET=aarch64-unknown-linux-musl
 ALPINE_MIRROR=${ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
 ALPINE_BRANCH=${ALPINE_BRANCH:-latest-stable}
 # Extra Alpine packages on top of the minimal root filesystem.
-PACKAGES=${PACKAGES:-"wpa_supplicant iw iproute2 e2fsprogs"}
+# busybox-extras has telnetd and udhcpd for the USB network shell.
+PACKAGES=${PACKAGES:-"busybox-extras wpa_supplicant iw iproute2 e2fsprogs"}
 STOCK_BOOT=""
 STOCK_INIT_BOOT=""
+STOCK_VBMETA=""
+TINY=0
 STAGE=full
 PROBE=""
 # Size of the phone's init_boot partition (Xiaomi 17 Pro Max: 8 MiB).
 INIT_BOOT_MAX=${INIT_BOOT_MAX:-8388608}
 
 usage() {
-	sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
-	echo "Options: --stock-init-boot FILE  --stock-boot FILE  --stage usb|partitions|full"
+	sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'
+	echo "Options: --stock-init-boot FILE  --stock-boot FILE  --stock-vbmeta FILE  --stage usb|partitions|full  --tiny  --probe POINT"
 	exit 2
 }
 
@@ -48,7 +62,9 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 	--stock-boot) STOCK_BOOT=$2; shift 2 ;;
 	--stock-init-boot) STOCK_INIT_BOOT=$2; shift 2 ;;
+	--stock-vbmeta) STOCK_VBMETA=$2; shift 2 ;;
 	--stage) STAGE=$2; shift 2 ;;
+	--tiny) TINY=1; STAGE=usb; shift ;;
 	--probe) PROBE=$2; shift 2 ;;
 	-h | --help) usage ;;
 	*) echo "unknown option $1"; usage ;;
@@ -62,7 +78,7 @@ case "$STAGE" in usb | partitions | full) ;; *) echo "--stage must be usb, parti
 case "$PROBE" in "" | start | mounts | early-modules | first-stage | partitions | second-stage | services) ;;
 *) echo "--probe must be one of: start mounts early-modules first-stage partitions second-stage services"; exit 2 ;;
 esac
-for tool in cargo curl tar gzip sha256sum zstd; do
+for tool in cargo curl tar gzip sha256sum zstd lz4; do
 	command -v "$tool" >/dev/null || { echo "missing tool: $tool"; exit 1; }
 done
 mkdir -p "$OUT" "$CACHE"
@@ -151,36 +167,70 @@ if [ "$PROBE" = start ]; then
 	rm -rf "$PACK" && mkdir -p "$PACK/etc/vanguard"
 	cp "$BIN/vanguard-init" "$PACK/init"
 	echo start > "$PACK/etc/vanguard/probe"
+elif [ "$TINY" = 1 ]; then
+	# USB shell only: init, vgctl, busybox (+ extras) and the musl loader.
+	PACK=$OUT/tiny-rootfs
+	$SUDO rm -rf "$PACK" && mkdir -p "$PACK"
+	(
+		cd "$RFS"
+		{
+			echo init; echo sbin/vanguard-init; echo usr/bin/vgctl
+			ls -d bin/busybox bin/busybox-extras lib/ld-musl-* lib/libc.musl-* 2>/dev/null || true
+			find bin sbin usr/bin usr/sbin -type l
+			ls -d etc/passwd etc/group etc/shadow etc/profile etc/hostname 2>/dev/null || true
+			find etc/profile.d etc/vanguard usr/libexec/vanguard/usbnet.sh -type f
+		} | while read -r f; do $SUDO cp -a --parents "$f" "$PACK/"; done
+	)
+	$SUDO mkdir -p "$PACK/dev" "$PACK/proc" "$PACK/sys" "$PACK/run" "$PACK/tmp" "$PACK/root"
 fi
 $SUDO "$BOOTIMG" cpio "$PACK" "$OUT/ramdisk.cpio"
 $SUDO chown "$(id -u):$(id -g)" "$OUT/ramdisk.cpio"
-gzip -n -9 -c "$OUT/ramdisk.cpio" > "$OUT/ramdisk.cpio.gz"
-# The kernel accepts gzip, lz4 and zstd ramdisks; zstd is the smallest.
-zstd -q -19 -f "$OUT/ramdisk.cpio" -o "$OUT/ramdisk.cpio.zst"
-# RAMDISK_COMP=gzip or lz4 picks another format for init_boot, to rule out
-# the kernel or bootloader handling zstd differently than expected.
-RAMDISK_COMP=${RAMDISK_COMP:-zstd}
+STOCK_FORMAT=""
+[ -z "$STOCK_INIT_BOOT" ] || STOCK_FORMAT=$("$BOOTIMG" ramdisk-format "$STOCK_INIT_BOOT")
+RAMDISK_COMP=${RAMDISK_COMP:-auto}
+if [ "$RAMDISK_COMP" = auto ]; then
+	case "$STOCK_FORMAT" in
+	gzip) RAMDISK_COMP=gzip ;;
+	zstd) RAMDISK_COMP=zstd ;;
+	*) RAMDISK_COMP=lz4 ;; # lz4-legacy, or no stock image given
+	esac
+fi
 case "$RAMDISK_COMP" in
-zstd) INIT_RAMDISK=$OUT/ramdisk.cpio.zst ;;
-gzip) INIT_RAMDISK=$OUT/ramdisk.cpio.gz ;;
+zstd)
+	zstd -q -19 -f "$OUT/ramdisk.cpio" -o "$OUT/ramdisk.cpio.zst"
+	INIT_RAMDISK=$OUT/ramdisk.cpio.zst
+	;;
+gzip)
+	gzip -n -9 -c "$OUT/ramdisk.cpio" > "$OUT/ramdisk.cpio.gz"
+	INIT_RAMDISK=$OUT/ramdisk.cpio.gz
+	;;
 lz4)
-	command -v lz4 >/dev/null || { echo "RAMDISK_COMP=lz4 needs the lz4 tool"; exit 1; }
+	# -l: the legacy lz4 format, the only lz4 the kernel unpacks.
 	lz4 -l -12 -f -q "$OUT/ramdisk.cpio" "$OUT/ramdisk.cpio.lz4"
 	INIT_RAMDISK=$OUT/ramdisk.cpio.lz4
 	;;
-*) echo "RAMDISK_COMP must be zstd, gzip or lz4"; exit 2 ;;
+*) echo "RAMDISK_COMP must be auto, lz4, gzip or zstd"; exit 2 ;;
 esac
-ls -lh "$OUT/ramdisk.cpio" "$OUT/ramdisk.cpio.gz" "$OUT/ramdisk.cpio.zst"
+if [ -n "$STOCK_FORMAT" ]; then
+	echo "stock init_boot ramdisk: $STOCK_FORMAT; ours: $RAMDISK_COMP"
+	case "$STOCK_FORMAT:$RAMDISK_COMP" in
+	lz4-legacy:lz4 | gzip:gzip | zstd:zstd) ;;
+	*) echo "WARNING: this format differs from the stock ramdisk; the kernel will probably fail to unpack it. Test only." ;;
+	esac
+fi
+ls -lh "$OUT/ramdisk.cpio" "$INIT_RAMDISK"
 SUFFIX=""
 [ "$STAGE" = full ] || SUFFIX="-$STAGE"
+[ "$TINY" = 0 ] || SUFFIX="-tiny"
 [ -z "$PROBE" ] || SUFFIX="$SUFFIX-probe-$PROBE"
-[ "$RAMDISK_COMP" = zstd ] || SUFFIX="$SUFFIX-$RAMDISK_COMP"
+SUFFIX="$SUFFIX-$RAMDISK_COMP"
 
 if [ -n "$STOCK_BOOT" ]; then
 	step "Building out/vanguard-boot.img from $STOCK_BOOT"
 	"$BOOTIMG" info "$STOCK_BOOT"
 	# rdinit= makes the kernel start Vanguard even if the bootloader also
 	# loads Android's own ramdisk (from init_boot) on top of ours.
+	gzip -n -9 -c "$OUT/ramdisk.cpio" > "$OUT/ramdisk.cpio.gz"
 	"$BOOTIMG" pack --base "$STOCK_BOOT" --ramdisk "$OUT/ramdisk.cpio.gz" \
 		--append-cmdline "rdinit=/sbin/vanguard-init" -o "$OUT/vanguard-boot.img"
 fi
@@ -190,12 +240,23 @@ if [ -n "$STOCK_INIT_BOOT" ]; then
 	IB=$OUT/vanguard-init_boot$SUFFIX.img
 	"$BOOTIMG" pack --base "$STOCK_INIT_BOOT" --ramdisk "$INIT_RAMDISK" -o "$IB"
 	SIZE=$(stat -c %s "$IB")
-	if [ "$SIZE" -gt "$INIT_BOOT_MAX" ]; then
-		echo "ERROR: $IB is $SIZE bytes, larger than the init_boot partition ($INIT_BOOT_MAX). Do not flash it."
+	LIMIT=$INIT_BOOT_MAX
+	WHY="the init_boot partition"
+	if [ -n "$STOCK_VBMETA" ]; then
+		# The bootloader reads only the size vbmeta records for init_boot;
+		# anything past it would be cut off.
+		LOADED=$("$BOOTIMG" avb-size "$STOCK_VBMETA" init_boot 2>/dev/null) || LOADED=""
+		if [ -n "$LOADED" ] && [ "$LOADED" -lt "$LIMIT" ]; then
+			LIMIT=$LOADED
+			WHY="the $LOADED bytes vbmeta says the bootloader loads"
+		fi
+	fi
+	if [ "$SIZE" -gt "$LIMIT" ]; then
+		echo "ERROR: $IB is $SIZE bytes, larger than $WHY ($LIMIT). Do not flash it."
 		rm -f "$IB"
 		exit 1
 	fi
-	echo "$IB is $SIZE bytes (init_boot holds $INIT_BOOT_MAX)"
+	echo "$IB is $SIZE bytes (limit $LIMIT: $WHY)"
 fi
 if [ -z "$STOCK_BOOT" ] && [ -z "$STOCK_INIT_BOOT" ]; then
 	echo

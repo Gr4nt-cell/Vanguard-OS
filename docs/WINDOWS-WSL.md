@@ -9,7 +9,7 @@ Everything you type in **WSL** goes in the Ubuntu window; everything in
 
 ```bash
 sudo apt update
-sudo apt install -y build-essential curl git zstd
+sudo apt install -y build-essential curl git zstd lz4
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 source ~/.cargo/env
 ```

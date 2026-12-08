@@ -11,7 +11,7 @@ the backup `init_boot` restores HyperOS.
 ## 1. What you need
 
 - A Linux computer, or WSL2 on Windows (the build uses Linux tools). On Windows, follow [WINDOWS-WSL.md](WINDOWS-WSL.md) instead of this page for steps 1 to 5.
-- Rust (`rustup`), `curl`, `tar`, `gzip`, `sudo`.
+- Rust (`rustup`), `curl`, `tar`, `gzip`, `zstd`, `lz4`, `sudo`.
 - Android platform-tools (`adb`, `fastboot`) on the computer you plug the phone into.
 - **The `boot.img` from your backup, for the HyperOS build that is installed now**
   (4.0.6.0.XPBCNXM.D01). Vanguard uses that kernel, and the vendor kernel
@@ -107,18 +107,43 @@ Vanguard's on the active slot boots Vanguard; flashing the backup back from
 fastboot undoes it. Fastboot itself lives in the bootloader, so it keeps
 working whatever Vanguard does.
 
-Build in stages. The first test only proves Vanguard starts and offers the
-USB shell; everything else can then be tried by hand from that shell:
+Why the first flashes stayed silent: the bootloader loads the
+`vendor_boot` ramdisk (lz4, legacy format) and puts ours right after it.
+The kernel cannot unpack a gzip or zstd ramdisk that follows an lz4-legacy
+one: it logs "Initramfs unpacking failed: Decoding failed" and panics before
+any of our code runs (reproduced in QEMU). The build now uses the stock
+`init_boot` ramdisk's own format (lz4 legacy) unless `RAMDISK_COMP` says
+otherwise.
+
+Build every test image at once, then flash them in this order and stop at
+the first one that does not behave as described:
 
 ```
-image/build.sh --stock-init-boot /path/to/backup/init_boot_a.img --stage usb
-fastboot flash init_boot_a out/vanguard-init_boot-usb.img
+image/build-probes.sh --stock-init-boot /path/to/backup/init_boot_a.img \
+    --stock-vbmeta /path/to/backup/vbmeta_a.img
+```
+
+| Image (in `out/`) | Expected if it works |
+|---|---|
+| `vanguard-init_boot-tiny-probe-start-lz4.img` | Phone lands in fastboot (or reboots over and over: before vendor drivers load, "reboot to fastboot" can become a plain reboot) |
+| `vanguard-init_boot-tiny-probe-first-stage-lz4.img` | Lands in fastboot after Android's own first-stage module list loaded |
+| `vanguard-init_boot-tiny-probe-early-modules-lz4.img` | Lands in fastboot after the USB controller modules loaded |
+| `vanguard-init_boot-tiny-lz4.img` | USB serial port and USB network appear (step 5) |
+| `vanguard-init_boot-usb-lz4.img` | Same, with all of Alpine (skipped if too big) |
+
+Each one:
+
+```
+fastboot flash init_boot_a out/<image>
 fastboot reboot
 ```
 
-The build refuses to produce an image bigger than the 8 MiB partition. The
-`usb` stage also sets the kernel to hang rather than reboot on a panic, so
-"stuck on the logo" (a kernel panic) and "boot loop" (a reset) look different.
+`--stock-vbmeta` makes the build refuse an image larger than the size the
+bootloader reads from `init_boot` (vbmeta records it; anything past it
+would be cut off). `vg-bootimg avb-info vbmeta_a.img` shows that size.
+The `usb` stage images set the kernel to hang rather than reboot on a
+panic, so "stuck on the logo" (a kernel panic) and "boot loop" (a reset)
+look different.
 
 To undo, from fastboot (Power + Volume down):
 

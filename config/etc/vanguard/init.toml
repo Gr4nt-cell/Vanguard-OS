@@ -28,10 +28,14 @@ physical = [
 # "/*" means every sub-directory (system_dlkm keeps modules under the kernel version).
 dirs = ["/lib/modules", "/system_dlkm/lib/modules/*", "/vendor_dlkm/lib/modules", "/vendor/lib/modules"]
 blocklist = []
-# Lists read from the first directory. The USB controller's modules are only
-# in modules.load.recovery on this phone.
-first_stage_lists = ["modules.load", "modules.load.recovery"]
-# Loaded first (with modules.dep dependencies) so the USB console comes up early.
+# Lists read from the first directory: what Android's first stage loads in a
+# normal boot. modules.load.recovery is a recovery-only superset; add it only
+# to experiment.
+first_stage_lists = ["modules.load"]
+# USB controller modules (only listed in modules.load.recovery on this phone),
+# loaded with their modules.dep dependencies right after first_stage_lists.
+# early_first = true loads them before first_stage_lists instead.
+early_first = false
 early = [
   "phy_msm_snps_eusb2", "phy_msm_m31_eusb2", "phy_qcom_eusb2_repeater", "phy_qcom_m31_eusb2",
   "repeater", "repeater_qti_pmic_eusb2", "phy_msm_ssusb_qmp", "dwc3_msm",

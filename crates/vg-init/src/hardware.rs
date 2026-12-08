@@ -301,14 +301,22 @@ pub fn bring_up(cfg: &InitConfig) {
     }
 
     let first: Vec<String> = expand_dirs(&cfg.modules.dirs[..1.min(cfg.modules.dirs.len())]);
-    if let Some(dir) = first.first() {
-        stage("early modules (USB)");
-        load_early_modules(dir, &cfg.modules.early, &cfg.modules.blocklist);
+    let usb_modules = || {
+        if let Some(dir) = first.first() {
+            stage("USB controller modules");
+            load_early_modules(dir, &cfg.modules.early, &cfg.modules.blocklist);
+        }
+        probe::check("early-modules");
+    };
+    if cfg.modules.early_first {
+        usb_modules();
     }
-    probe::check("early-modules");
     stage("first-stage modules");
     load_modules(&first, &cfg.modules.first_stage_lists, &cfg.modules.blocklist, "first-stage");
     probe::check("first-stage");
+    if !cfg.modules.early_first {
+        usb_modules();
+    }
     if cfg.bringup.stage == Stage::Usb {
         stage("done (usb only)");
         let _ = vg_sys::status::set("init", vg_sys::status::State::Up, "stage usb: vendor_boot modules only");

@@ -4,6 +4,8 @@
 //!   vg-bootimg info <boot.img | vendor_boot.img>
 //!   vg-bootimg vendor-ramdisk <vendor_boot.img> <out>
 //!   vg-bootimg avb-info <vbmeta.img | partition.img>
+//!   vg-bootimg avb-size <vbmeta.img | partition.img> <partition>
+//!   vg-bootimg ramdisk-format <boot.img | init_boot.img | vendor_boot.img>
 //!   vg-bootimg extract-kernel <boot.img> <out>
 //!   vg-bootimg cpio <dir> <out.cpio>
 //!   vg-bootimg ls <ramdisk.cpio>
@@ -14,7 +16,7 @@ use vg_bootimg::{avb, compression, cpio, BootImage, VendorBoot};
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  vg-bootimg info <boot.img | vendor_boot.img>\n  vg-bootimg vendor-ramdisk <vendor_boot.img> <out>\n  vg-bootimg avb-info <vbmeta.img | partition.img>\n  vg-bootimg extract-kernel <boot.img> <out>\n  vg-bootimg cpio <dir> <out.cpio>\n  vg-bootimg ls <ramdisk.cpio>\n  vg-bootimg pack --base <stock-boot.img> --ramdisk <cpio> [--cmdline STR] [--append-cmdline STR] -o <out.img>"
+        "usage:\n  vg-bootimg info <boot.img | vendor_boot.img>\n  vg-bootimg vendor-ramdisk <vendor_boot.img> <out>\n  vg-bootimg avb-info <vbmeta.img | partition.img>\n  vg-bootimg avb-size <vbmeta.img | partition.img> <partition>\n  vg-bootimg ramdisk-format <boot.img | vendor_boot.img>\n  vg-bootimg extract-kernel <boot.img> <out>\n  vg-bootimg cpio <dir> <out.cpio>\n  vg-bootimg ls <ramdisk.cpio>\n  vg-bootimg pack --base <stock-boot.img> --ramdisk <cpio> [--cmdline STR] [--append-cmdline STR] -o <out.img>"
     );
     ExitCode::from(2)
 }
@@ -73,6 +75,28 @@ fn run(args: &[String]) -> Result<(), String> {
             for c in &meta.chained {
                 println!("chained partition    : {c}");
             }
+            Ok(())
+        }
+        Some("avb-size") if args.len() == 3 => {
+            // The number of bytes of <partition> the bootloader reads and
+            // hashes: an image larger than this is cut short when loaded.
+            let (_, meta) = avb::read(&std::fs::read(&args[1]).map_err(err)?).map_err(err)?;
+            let h = meta
+                .hashes
+                .iter()
+                .find(|h| h.partition == args[2])
+                .ok_or_else(|| format!("no hash descriptor for {}", args[2]))?;
+            println!("{}", h.image_size);
+            Ok(())
+        }
+        Some("ramdisk-format") if args.len() == 2 => {
+            let bytes = std::fs::read(&args[1]).map_err(err)?;
+            let ramdisk = if bytes.starts_with(b"VNDRBOOT") {
+                VendorBoot::parse(&bytes).map_err(err)?.ramdisk
+            } else {
+                BootImage::parse(&bytes).map_err(err)?.ramdisk
+            };
+            println!("{}", compression(&ramdisk));
             Ok(())
         }
         Some("vendor-ramdisk") if args.len() == 3 => {
