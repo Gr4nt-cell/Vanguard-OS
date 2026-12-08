@@ -107,14 +107,16 @@ fn swipe_and_hold_opens_recents_and_tap_resumes() {
     assert_eq!(r.shell.mode(), Mode::Recents);
     assert_eq!(r.shell.open_apps(), vec!["calculator", "clock"]);
     // Tap the clock card (second): it comes back to the front.
+    // It sits to the right of the centred card, partly under it: tap the
+    // part that shows.
     let c = r.shell.recents_card(1);
-    r.tap(c.cx(), c.cy());
+    r.tap(c.right() - 8.0, c.cy());
     assert_eq!(r.shell.mode(), Mode::App);
     assert_eq!(r.shell.open_apps(), vec!["clock", "calculator"]);
 }
 
 #[test]
-fn flick_card_sideways_closes_it() {
+fn flick_card_up_closes_it() {
     let mut r = Rig::new();
     r.unlock();
     r.open("clock");
@@ -123,18 +125,49 @@ fn flick_card_sideways_closes_it() {
     r.open("settings");
     r.shell.key(Key::Recents);
     r.wait(1.0);
-    let c = r.shell.recents_card(1);
-    r.drag((c.cx(), c.cy()), (c.cx() + 150.0, c.cy()), 0.15, 0.0);
-    assert_eq!(r.shell.open_apps(), vec!["settings"]);
-    assert_eq!(r.shell.mode(), Mode::Recents);
-    // A small sideways nudge does not close it.
     let c = r.shell.recents_card(0);
-    r.drag((c.cx(), c.cy()), (c.cx() - 30.0, c.cy()), 0.5, 0.2);
-    assert_eq!(r.shell.open_apps(), vec!["settings"]);
-    // Closing the last card returns home.
-    r.drag((c.cx(), c.cy()), (c.cx() - 200.0, c.cy()), 0.15, 0.0);
+    // A small nudge up does not close it.
+    r.drag((c.cx(), c.cy()), (c.cx(), c.cy() - 30.0), 0.5, 0.2);
+    assert_eq!(r.shell.open_apps(), vec!["settings", "clock"]);
+    // A flick up does.
+    r.drag((c.cx(), c.cy()), (c.cx(), c.cy() - 250.0), 0.12, 0.0);
+    assert_eq!(r.shell.open_apps(), vec!["clock"]);
+    assert_eq!(r.shell.mode(), Mode::Recents);
+    // The remaining card slides into the middle; closing it returns home.
+    let c = r.shell.recents_card(0);
+    assert!((c.cx() - 200.0).abs() < 1.0, "card at {}", c.cx());
+    r.drag((c.cx(), c.cy()), (c.cx(), c.cy() - 300.0), 0.12, 0.0);
     assert!(r.shell.open_apps().is_empty());
     assert_eq!(r.shell.mode(), Mode::Home);
+}
+
+#[test]
+fn recents_row_flings_and_settles_on_a_card() {
+    let mut r = Rig::new();
+    r.unlock();
+    for id in ["clock", "calculator", "settings", "system", "phone", "browser"] {
+        r.open(id);
+        r.shell.key(Key::Home);
+        r.wait(1.0);
+    }
+    r.shell.key(Key::Recents);
+    r.wait(1.0);
+    // Newest in the middle, full size; neighbours smaller.
+    let mid = r.shell.recents_card(0);
+    let next = r.shell.recents_card(1);
+    assert!((mid.cx() - 200.0).abs() < 1.0);
+    assert!(next.w < mid.w && next.cx() > mid.cx());
+    // Fling left: the row coasts several cards and stops with one centred.
+    r.drag((300.0, 400.0), (150.0, 400.0), 0.1, 0.0);
+    r.wait(1.0);
+    let centred = (0..6).filter(|&i| (r.shell.recents_card(i).cx() - 200.0).abs() < 1.0).count();
+    assert_eq!(centred, 1);
+    assert!((r.shell.recents_card(0).cx() - 200.0).abs() > 1.0, "the row did not move");
+    // Six apps: the row wraps, so every card is still reachable either way.
+    r.drag((100.0, 400.0), (380.0, 400.0), 0.1, 0.0);
+    r.wait(1.0);
+    let centred = (0..6).filter(|&i| (r.shell.recents_card(i).cx() - 200.0).abs() < 1.0).count();
+    assert_eq!(centred, 1);
 }
 
 #[test]

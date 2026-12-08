@@ -5,8 +5,8 @@
 //! - a stacked, left-aligned lock-screen clock with tinted minutes,
 //! - soft-square icons with a diagonal two-tone fill and a lit top edge,
 //! - a floating glass "shelf" for the dock,
-//! - an app switcher ("Recents") laid out as a staggered two-column grid,
-//!   where cards are flicked sideways to close.
+//! - an app switcher ("Recents") that is the Vanguard dialer's Favorites
+//!   carousel applied to apps (see switcher.rs); cards are flicked up to close.
 //!
 //! Sizes are in points. The screen is 400 points wide on every device; on
 //! the phone's 1200-pixel panel one point is 3 pixels.

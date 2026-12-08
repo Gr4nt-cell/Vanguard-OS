@@ -96,12 +96,12 @@ pub fn run(dir: &Path, opts: &Options) -> Result<(), String> {
     s.shot(dir, "4-opening")?;
     s.run(1.0);
     s.shot(dir, "5-settings")?;
-    for id in ["clock", "calculator", "browser"] {
+    for id in ["system", "phone", "clock", "calculator", "browser"] {
         s.shell.key(Key::Home);
         s.run(1.0);
         s.tap_icon(id);
         s.run(1.0);
-        if id != "browser" {
+        if id == "clock" || id == "calculator" {
             s.shot(dir, &format!("6-{id}"))?;
         }
     }
@@ -113,13 +113,19 @@ pub fn run(dir: &Path, opts: &Options) -> Result<(), String> {
     s.pointer(Phase::Up, wpt / 2.0, hpt - 300.0);
     s.run(1.0);
     s.shot(dir, "9-recents")?;
-    // Flick the second card sideways to close it.
-    let c = s.shell.recents_card(1);
-    s.drag((c.cx(), c.cy()), (c.cx() + 120.0, c.cy() + 5.0), 0.2, false);
-    s.shot(dir, "10-closing")?;
-    s.pointer(Phase::Up, c.cx() + 120.0, c.cy() + 5.0);
+    // Drag the row along, like the dialer's Favorites carousel.
+    s.drag((wpt * 0.7, hpt * 0.47), (wpt * 0.45, hpt * 0.47), 0.4, false);
+    s.shot(dir, "10-recents-scrolling")?;
+    s.pointer(Phase::Up, wpt * 0.45, hpt * 0.47);
     s.run(1.0);
-    s.shot(dir, "11-recents-after-close")?;
+    // Flick the centred card up to close it.
+    let c = s.shell.recents_card(0);
+    let _ = c;
+    s.drag((wpt / 2.0, hpt * 0.47), (wpt / 2.0, hpt * 0.30), 0.2, false);
+    s.shot(dir, "11-closing")?;
+    s.pointer(Phase::Up, wpt / 2.0, hpt * 0.30);
+    s.run(1.0);
+    s.shot(dir, "12-recents-after-close")?;
     Ok(())
 }
 

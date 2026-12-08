@@ -100,9 +100,13 @@ struct OpenApp {
     valid: bool,
     drawn_second: i64,
     card: CardAnim,
-    /// Sideways offset while being flicked away in Recents.
+    /// Upward offset while being flicked away in Recents.
     swipe: Spring,
     closing: bool,
+    /// Its slot in the Recents row (fractional while cards close up a gap).
+    slot: Spring,
+    /// When it was last in front (shell time), for "4 min ago".
+    used_at: f64,
     /// Drawn above the other cards and at full opacity while it animates
     /// between full screen and the home screen or Recents.
     solo: bool,
@@ -114,12 +118,19 @@ enum Drag {
     Unlock,
     Relock,
     Icon(usize),
-    Page { start: f32 },
+    Page {
+        start: f32,
+    },
     HomeEdge,
     AppEdge,
     InApp,
-    Card { i: usize, axis: Option<bool>, start_scroll: f32 },
-    RecentsBg { start_scroll: f32 },
+    /// A touch in Recents, on card `i` or on empty space. `axis` is decided
+    /// once the finger has moved: true = along the row, false = up/down.
+    Card {
+        i: Option<usize>,
+        axis: Option<bool>,
+        start_pos: f32,
+    },
     RecentsEdge,
     Clear,
     Ignore,
@@ -151,7 +162,9 @@ pub struct Shell {
     unlock: Spring,
     page: Spring,
     recents: Spring,
-    scroll: f32,
+    /// Position of the Recents row, in slots (0 = newest app centred).
+    row: Spring,
+    pressed_card: Option<usize>,
     drag: Drag,
     tracker: Option<Tracker>,
     finger: Option<usize>,
@@ -209,7 +222,8 @@ impl Shell {
             unlock: Spring::new(0.0, 0.45, 0.0),
             page: Spring::new(0.0, 0.4, 0.05),
             recents: Spring::new(0.0, 0.4, 0.0),
-            scroll: 0.0,
+            row: Spring::new(0.0, 0.5, 0.0),
+            pressed_card: None,
             drag: Drag::None,
             tracker: None,
             finger: None,
@@ -259,7 +273,22 @@ impl Shell {
 
     /// Where card `i` of Recents rests, in points.
     pub fn recents_card(&self, i: usize) -> Rect {
-        switcher::slot(i, self.w, self.h, self.scroll)
+        self.recents_place(i).0
+    }
+
+    fn recents_place(&self, i: usize) -> (Rect, f32) {
+        let o = &self.open[i];
+        let rel = switcher::rel(o.slot.value, self.row.value, self.open.len());
+        switcher::place(rel, self.w, self.h)
+    }
+
+    /// Indices of Recents cards, front-most (nearest the centre) first.
+    fn recents_order(&self) -> Vec<usize> {
+        let n = self.open.len();
+        let mut v: Vec<usize> = (0..n).collect();
+        let d = |i: usize| switcher::rel(self.open[i].slot.value, self.row.value, n).abs();
+        v.sort_by(|a, b| d(*a).total_cmp(&d(*b)));
+        v
     }
 
     // ---- input ----------------------------------------------------------
@@ -395,23 +424,16 @@ impl Shell {
                 if !self.open.is_empty() && switcher::clear_button(self.w, self.h).contains(e.x, e.y) {
                     return Drag::Clear;
                 }
-                for i in (0..self.open.len()).rev() {
-                    let r = self.open[i].card.current().r;
-                    let r = Rect::new(
-                        r.x + self.open[i].swipe.value,
-                        r.y - switcher::LABEL_H,
-                        r.w,
-                        r.h + switcher::LABEL_H,
-                    );
-                    if !self.open[i].closing && r.contains(e.x, e.y) {
-                        return Drag::Card {
-                            i,
-                            axis: None,
-                            start_scroll: self.scroll,
-                        };
-                    }
+                let hit = self.recents_order().into_iter().find(|&i| {
+                    let (r, a) = self.recents_place(i);
+                    !self.open[i].closing && a > 0.05 && r.contains(e.x, e.y)
+                });
+                self.pressed_card = hit;
+                Drag::Card {
+                    i: hit,
+                    axis: None,
+                    start_pos: self.row.value,
                 }
-                Drag::RecentsBg { start_scroll: self.scroll }
             }
         }
     }
@@ -460,31 +482,33 @@ impl Shell {
                 self.open[0].solo = true;
             }
             Drag::InApp => self.app_pointer(e),
-            Drag::Card { i, axis, start_scroll } => {
+            Drag::Card { i, axis, start_pos } => {
                 let axis = axis.or_else(|| (tr.travel > 8.0).then(|| tr.dx().abs() > tr.dy().abs()));
-                self.drag = Drag::Card { i, axis, start_scroll };
-                match axis {
-                    Some(true) => self.open[i].swipe.set(tr.dx()),
-                    Some(false) => self.scroll_to(start_scroll - tr.dy()),
-                    None => {}
+                if axis.is_some() {
+                    self.pressed_card = None;
+                }
+                self.drag = Drag::Card { i, axis, start_pos };
+                match (axis, i) {
+                    (Some(true), _) => {
+                        let n = self.open.len();
+                        let mut v = start_pos - tr.dx() / switcher::slot_width(w, h);
+                        if n < switcher::WRAP_FROM {
+                            // Rubber band past the first and last card.
+                            let max = n.saturating_sub(1) as f32;
+                            if v < 0.0 {
+                                v *= 0.3;
+                            } else if v > max {
+                                v = max + (v - max) * 0.3;
+                            }
+                        }
+                        self.row.set(v);
+                    }
+                    (Some(false), Some(i)) => self.open[i].swipe.set(tr.dy().min(0.0) + tr.dy().max(0.0) * 0.2),
+                    _ => {}
                 }
             }
-            Drag::RecentsBg { start_scroll } => self.scroll_to(start_scroll - tr.dy()),
             _ => {}
         }
-    }
-
-    fn scroll_to(&mut self, s: f32) {
-        let max = switcher::max_scroll(self.open.len(), self.w, self.h);
-        let s = if s < 0.0 {
-            s * 0.3
-        } else if s > max {
-            max + (s - max) * 0.3
-        } else {
-            s
-        };
-        self.scroll = s;
-        self.place_cards(false);
     }
 
     fn released(&mut self, e: &Pointer, tr: &Tracker) {
@@ -546,27 +570,23 @@ impl Shell {
                 }
             }
             Drag::InApp => self.app_pointer(e),
-            Drag::Card { i, axis, .. } => match axis {
-                None if tr.is_tap() => self.resume(i),
-                Some(true) => {
-                    let dx = self.open[i].swipe.value;
-                    if dx.abs() > self.w * 0.25 || vx.abs() > 700.0 {
-                        let dir = if dx + vx * 0.1 >= 0.0 { 1.0 } else { -1.0 };
-                        self.open[i].swipe.to(dir * self.w * 1.1);
+            Drag::Card { i, axis, .. } => match (axis, i) {
+                (None, Some(i)) if tr.is_tap() => self.resume(i),
+                (None, None) if tr.is_tap() => self.go_home(),
+                (Some(true), _) => {
+                    let v = -vx / switcher::slot_width(self.w, self.h);
+                    self.row.to(switcher::settle(self.row.value, v, self.open.len()));
+                }
+                (Some(false), Some(i)) => {
+                    if tr.dy() < -self.h * 0.18 || vy < -700.0 {
+                        self.open[i].swipe.to(-self.h);
                         self.open[i].closing = true;
                     } else {
                         self.open[i].swipe.to(0.0);
                     }
                 }
-                _ => self.settle_scroll(),
+                _ => {}
             },
-            Drag::RecentsBg { .. } => {
-                if tr.is_tap() {
-                    self.go_home();
-                } else {
-                    self.settle_scroll();
-                }
-            }
             Drag::RecentsEdge => {
                 if tr.dy() < -40.0 || tr.is_tap() {
                     self.go_home();
@@ -577,15 +597,6 @@ impl Shell {
                 self.go_home();
             }
             _ => {}
-        }
-    }
-
-    fn settle_scroll(&mut self) {
-        let max = switcher::max_scroll(self.open.len(), self.w, self.h);
-        let s = self.scroll.clamp(0.0, max);
-        if s != self.scroll {
-            self.scroll = s;
-            self.place_cards(true);
         }
     }
 
@@ -643,6 +654,8 @@ impl Shell {
                     card: CardAnim::new(from),
                     swipe: Spring::new(0.0, 0.35, 0.0),
                     closing: false,
+                    slot: Spring::new(0.0, 0.4, 0.0),
+                    used_at: self.t,
                     solo: true,
                 }
             }
@@ -657,9 +670,15 @@ impl Shell {
 
     /// Back to the app at Recents card `i`.
     fn resume(&mut self, i: usize) {
+        let (r, alpha) = self.recents_place(i);
         let mut o = self.open.remove(i);
         o.solo = true;
         o.swipe.set(0.0);
+        o.card.jump(Card {
+            r,
+            radius: switcher::RADIUS,
+            alpha,
+        });
         o.card.retarget(full_card(self.w, self.h));
         self.open.insert(0, o);
         self.mode = Mode::App;
@@ -670,6 +689,7 @@ impl Shell {
         match self.mode {
             Mode::App => {
                 if let Some(o) = self.open.first_mut() {
+                    o.used_at = self.t;
                     let (w, h) = (self.w, self.h);
                     let to = match home::icon_rect(&self.layout, o.app, self.page.value, w, h) {
                         Some(r) => Card {
@@ -708,40 +728,29 @@ impl Shell {
 
     pub fn go_recents(&mut self) {
         let from_app = self.mode == Mode::App;
+        if from_app {
+            if let Some(o) = self.open.first_mut() {
+                o.used_at = self.t;
+            }
+        }
         self.mode = Mode::Recents;
         self.recents.to(1.0);
-        self.scroll = 0.0;
+        // The newest app sits in the middle, older ones to its right.
+        self.row.set(0.0);
+        self.pressed_card = None;
         for (i, o) in self.open.iter_mut().enumerate() {
             o.swipe.set(0.0);
             o.closing = false;
+            o.slot.set(i as f32);
             o.solo = from_app && i == 0;
-            if !o.solo {
-                o.card.jump(Card {
-                    r: switcher::slot(i, self.w, self.h, 0.0),
-                    radius: CARD_ROUND,
-                    alpha: 1.0,
-                });
-            }
         }
-        self.place_cards(true);
-    }
-
-    /// Moves every card to its Recents slot.
-    fn place_cards(&mut self, animate: bool) {
-        for i in 0..self.open.len() {
-            let c = Card {
-                r: switcher::slot(i, self.w, self.h, self.scroll),
-                radius: CARD_ROUND,
-                alpha: 1.0,
-            };
-            let o = &mut self.open[i];
-            if animate || o.card.moving() {
-                if o.card.to != c {
-                    o.card.retarget(c);
-                }
-            } else {
-                o.card.jump(c);
-            }
+        if from_app && !self.open.is_empty() {
+            let (r, alpha) = self.recents_place(0);
+            self.open[0].card.retarget(Card {
+                r,
+                radius: switcher::RADIUS,
+                alpha,
+            });
         }
     }
 
@@ -767,17 +776,30 @@ impl Shell {
         moving |= self.unlock.step(dt);
         moving |= self.page.step(dt);
         moving |= self.recents.step(dt);
+        moving |= self.row.step(dt);
         for o in &mut self.open {
             moving |= o.card.p.step(dt);
             moving |= o.swipe.step(dt);
+            moving |= o.slot.step(dt);
         }
-        // Cards flicked off screen are closed for good.
+        // Cards flicked off the top are closed for good; the others slide
+        // over to close the gap.
         let before = self.open.len();
-        let w = self.w;
-        self.open.retain(|o| !(o.closing && o.swipe.value.abs() >= w));
+        let h = self.h;
+        self.open.retain(|o| !(o.closing && o.swipe.value <= -h * 0.9));
         if self.open.len() != before {
-            self.place_cards(true);
-            if self.open.is_empty() && self.mode == Mode::Recents {
+            let n = self.open.len();
+            for (i, o) in self.open.iter_mut().enumerate() {
+                o.slot.to(i as f32);
+            }
+            if n < switcher::WRAP_FROM {
+                let max = n.saturating_sub(1) as f32;
+                self.row.to(self.row.target.round().clamp(0.0, max));
+            } else {
+                self.row.to(self.row.target.round().rem_euclid(n as f32));
+                self.row.value = self.row.value.rem_euclid(n as f32);
+            }
+            if n == 0 && self.mode == Mode::Recents {
                 self.go_home();
             }
             moving = true;
@@ -785,7 +807,7 @@ impl Shell {
         // A card that reached home disappears into its icon.
         if self.mode != Mode::App {
             for o in &mut self.open {
-                if o.solo && !o.card.moving() && (self.mode == Mode::Home || o.card.to.radius == CARD_ROUND) {
+                if o.solo && !o.card.moving() && (self.mode == Mode::Home || o.card.to.radius == switcher::RADIUS) {
                     o.solo = false;
                 }
             }
@@ -869,6 +891,16 @@ impl Shell {
                 .open
                 .first()
                 .is_some_and(|o| !o.card.moving() && o.card.current() == full_card(w, h));
+        // Recents row, outer cards first so the centred one is drawn on top.
+        let row: Vec<(usize, Rect, f32)> = self
+            .recents_order()
+            .into_iter()
+            .rev()
+            .map(|i| {
+                let (r, a) = self.recents_place(i);
+                (i, r, a)
+            })
+            .collect();
         canvas.copy_from(&self.wall);
         let mut root = Painter::new(canvas, &mut self.fonts, &self.glass, self.scale);
 
@@ -890,20 +922,34 @@ impl Shell {
             if ov > 0.002 {
                 draw_recents_backdrop(&mut p, &self.dim_glass, w, h, ov, self.open.is_empty());
             }
-            // Cards: Recents cards first, then the one moving solo on top.
-            for o in self.open.iter().rev() {
-                if o.solo || ov <= 0.002 {
-                    continue;
+            // Recents row: outer cards first so the centred one is on top,
+            // then the card moving solo (to or from full screen) above all.
+            if ov > 0.002 {
+                for &(i, r, a) in &row {
+                    let o = &self.open[i];
+                    if o.solo {
+                        continue;
+                    }
+                    let card = Card {
+                        r,
+                        radius: switcher::RADIUS,
+                        alpha: a,
+                    };
+                    let age = switcher::age(self.t - o.used_at);
+                    let pressed = self.pressed_card == Some(i);
+                    draw_card(&mut p, o, &self.apps[o.app], card, ov, Some(&age), still, pressed);
                 }
-                draw_card(&mut p, o, &self.apps[o.app], ov, true, still);
             }
             if let Some(o) = self.open.first() {
                 if o.solo || self.mode == Mode::App {
                     if fg_full {
                         p.image(&o.surface, Rect::new(0.0, 0.0, w, h), 0.0, 1.0, Filter::Nearest);
                     } else {
-                        let label = self.mode == Mode::Recents;
-                        draw_card(&mut p, o, &self.apps[o.app], if label { ov } else { 1.0 }, label, still);
+                        let recents = self.mode == Mode::Recents;
+                        let age = switcher::age(self.t - o.used_at);
+                        let label = recents.then_some(age.as_str());
+                        let a = if recents { ov } else { 1.0 };
+                        draw_card(&mut p, o, &self.apps[o.app], o.card.current(), a, label, still, false);
                     }
                 }
             }
@@ -954,33 +1000,67 @@ fn draw_close_all(p: &mut Painter, w: f32, h: f32, ov: f32) {
     q.text_centered(Face::Semibold, 15.0, b.cx(), b.cy() + 5.0, "Close all", WHITE, 1.0);
 }
 
-/// One app card: a shadow, the app's frame with rounded corners, and (in
-/// Recents) its icon and name above.
-fn draw_card(p: &mut Painter, o: &OpenApp, app: &AppEntry, alpha: f32, label: bool, still: bool) {
-    let c = o.card.current();
+/// One app card. In Recents it is drawn like the dialer's favourite cards:
+/// a rounded poster with a thin glass edge, a dark shade at the bottom and
+/// the name with a small second line over it (`overlay`).
+#[allow(clippy::too_many_arguments)]
+fn draw_card(p: &mut Painter, o: &OpenApp, app: &AppEntry, c: Card, alpha: f32, overlay: Option<&str>, still: bool, pressed: bool) {
     let mut r = c.r;
-    r.x += o.swipe.value;
-    let fade = 1.0 - (o.swipe.value.abs() / (r.w * 2.2)).min(1.0);
-    let a = c.alpha * alpha * fade;
+    r.y += o.swipe.value;
+    if pressed {
+        r = r.scale_about(0.95, r.cx(), r.cy());
+    }
+    let fade = 1.0 - (-o.swipe.value / (r.h * 1.2)).clamp(0.0, 1.0);
+    // In Recents the dialer's opacity ramp becomes dimming: cards overlap
+    // here, and see-through cards on top of each other would smear.
+    let (a, dim) = if overlay.is_some() {
+        (alpha * fade * (c.alpha / 0.55).min(1.0), 1.0 - c.alpha.min(1.0))
+    } else {
+        (c.alpha * alpha * fade, 0.0)
+    };
     if a <= 0.002 {
         return;
     }
-    // A shadow only where it shows: under cards well inside the screen.
-    if r.w < WIDTH_PT * 0.7 {
-        let sh = Rect::new(r.x - 4.0, r.y + 2.0, r.w + 8.0, r.h + 10.0);
-        p.rrect(sh, c.radius + 4.0, Fill::Solid(Rgb(0, 0, 0)), a * 0.22);
-    }
     let src = if r.w < WIDTH_PT * 0.6 { &o.half } else { &o.surface };
     // Smooth filtering only for a frame that will stay on screen.
-    let filter = if still && !o.card.moving() && o.swipe.value == 0.0 {
+    let filter = if still && !o.card.moving() && o.swipe.value == 0.0 && o.slot.settled() {
         Filter::Bilinear
     } else {
         Filter::Nearest
     };
     p.image(src, r, c.radius, a, filter);
-    if label {
-        let ir = Rect::new(r.x + 2.0, r.y - 28.0, 22.0, 22.0);
-        crate::icons::draw(p, &app.icon, app.tints(), ir, a);
-        p.text(Face::Semibold, 14.0, ir.right() + 8.0, ir.y + 16.0, &app.name, WHITE, a);
+    let Some(second) = overlay else { return };
+    if dim > 0.0 {
+        p.rrect(r, c.radius, Fill::Solid(INK), a * dim);
     }
+    // Size of the overlay relative to a centred card.
+    let k = r.w / switcher::card_size(WIDTH_PT, WIDTH_PT).0;
+    // Shade: transparent to 65% black over the bottom of the card.
+    let shade_h = 72.0 * k;
+    let bands = 12;
+    for b in 0..bands {
+        let y0 = r.bottom() - shade_h + shade_h * b as f32 / bands as f32;
+        p.clip(Rect::new(r.x, y0, r.w, shade_h / bands as f32 + 0.5));
+        let t = (b as f32 + 0.5) / bands as f32;
+        p.rrect(r, c.radius, Fill::Solid(Rgb(0, 0, 0)), a * 0.65 * t);
+    }
+    p.unclip();
+    // The glass edge.
+    p.rrect_stroke(r, c.radius, 1.0, Fill::Solid(WHITE), a * 0.22);
+    // The name shows on the centred card; it fades as the card moves aside.
+    let a = a * (1.0 - dim * 12.0).clamp(0.0, 1.0);
+    if a <= 0.002 {
+        return;
+    }
+    let name = p.fit(Face::Semibold, 17.0 * k, &app.name, r.w - 22.0 * k);
+    p.text(Face::Semibold, 17.0 * k, r.x + 12.0 * k, r.bottom() - 30.0 * k, &name, WHITE, a);
+    p.text(
+        Face::Regular,
+        13.0 * k,
+        r.x + 12.0 * k,
+        r.bottom() - 12.0 * k,
+        second,
+        WHITE,
+        a * 0.8,
+    );
 }

@@ -10,9 +10,9 @@ phone's display with DRM/KMS and the touchscreen through evdev
 |---|---|---|---|
 | <img src="shell/lock.png" width="200"> | <img src="shell/home.png" width="200"> | <img src="shell/settings.png" width="200"> | <img src="shell/recents.png" width="200"> |
 
-| Clock | Calculator | Swiping up from an app | In QEMU (real DRM/KMS path) |
+| Recents, mid-fling | Clock | Calculator | In QEMU (real DRM/KMS path) |
 |---|---|---|---|
-| <img src="shell/clock.png" width="200"> | <img src="shell/calculator.png" width="200"> | <img src="shell/swipe-up.png" width="200"> | <img src="shell/qemu-lock.png" width="200"> |
+| <img src="shell/recents-scrolling.png" width="200"> | <img src="shell/clock.png" width="200"> | <img src="shell/calculator.png" width="200"> | <img src="shell/qemu-lock.png" width="200"> |
 
 ## Design language
 
@@ -28,8 +28,19 @@ Inspired by iOS's calm, glassy feel, but with its own look:
   diagonal two-tone fill, a thin lit top edge, and a white glyph drawn from
   shapes, so they stay sharp at any size.
 - **Dock:** a floating glass shelf with up to four apps, no labels.
-- **Recents:** a staggered two-column grid of cards (the right column sits
-  lower), newest first, each with its app's icon and name above it.
+- **Recents:** the Favorites carousel from the Vanguard dialer
+  (`ios-dialer`, Calls screen), applied to apps. One row of five cards: the
+  centred card full size, one slot out 84%, two slots out 66%, with the two
+  outer cards ending flush with the row's edges. It flings like a list and
+  settles with a card in the middle, and wraps around once five or more
+  apps are open. Cards are rounded posters (22 pt corners) with a thin glass
+  edge and a dark shade at the bottom carrying the app's name and when it
+  was last used ("Now", "4 min ago"); a pressed card shrinks slightly.
+  Two deliberate differences from the dialer: app cards are big enough to
+  show the app, so neighbours tuck behind the centred card, and the
+  dialer's fade (85% and 55% opacity) is drawn as dimming so overlapping
+  cards stay solid. The dialer's haptic tick as cards pass the middle comes
+  once Vanguard drives the phone's vibration motor.
 - **Type:** Inter (SIL Open Font License), with Inter Display Light for big
   numerals.
 
@@ -48,8 +59,9 @@ always 400 points wide; on the phone's 1200-pixel-wide panel a point is
 | Home | Swipe up from the bottom edge | Recents |
 | App | Flick up from the bottom edge | Home (the app shrinks back into its icon) |
 | App | Swipe up from the bottom edge and pause | Recents |
+| Recents | Drag or fling sideways | Move along the row; it settles on a card |
 | Recents | Tap a card | Return to that app |
-| Recents | Flick a card sideways | Close the app |
+| Recents | Flick a card up | Close the app |
 | Recents | Tap empty space, or swipe up from the bottom | Home |
 | Any | Power button | Screen off (locks) / on |
 
