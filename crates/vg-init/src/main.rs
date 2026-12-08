@@ -7,6 +7,7 @@
 
 mod config;
 mod hardware;
+mod probe;
 mod supervisor;
 mod usb;
 
@@ -55,6 +56,7 @@ fn main() {
     // PID 1 must never exit: if it does, the kernel panics. Panics abort
     // (see Cargo.toml), which also panics the kernel and reboots the phone,
     // returning it to HyperOS when Vanguard was started with `fastboot boot`.
+    probe::check("start");
     // If PID 1 dies the kernel panics and the phone reboots before anyone can
     // see why. Log the panic, then park this thread forever; the USB console
     // thread and the services keep running.
@@ -65,6 +67,7 @@ fn main() {
         }
     }));
     hardware::mount_kernel_filesystems();
+    probe::check("mounts");
     hardware::attach_console();
     vg_sys::log::init("vanguard-init");
     vg_sys::warn!("=== vanguard-init {} is PID 1 ===", env!("CARGO_PKG_VERSION"));
@@ -81,6 +84,10 @@ fn main() {
         let _ = std::fs::write("/proc/sys/kernel/panic", format!("{secs}\n"));
     }
     hardware::bring_up(&cfg);
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(15));
+        probe::check("services");
+    });
 
     let paths = Paths {
         services: "/etc/vanguard/services".into(),

@@ -13,7 +13,7 @@
 //! USB shell is far more useful than one that stops at the first error.
 
 use crate::config::{InitConfig, Stage};
-use crate::usb;
+use crate::{probe, usb};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use vg_sys::bootparams::BootParams;
@@ -305,8 +305,10 @@ pub fn bring_up(cfg: &InitConfig) {
         stage("early modules (USB)");
         load_early_modules(dir, &cfg.modules.early, &cfg.modules.blocklist);
     }
+    probe::check("early-modules");
     stage("first-stage modules");
     load_modules(&first, &cfg.modules.first_stage_lists, &cfg.modules.blocklist, "first-stage");
+    probe::check("first-stage");
     if cfg.bringup.stage == Stage::Usb {
         stage("done (usb only)");
         let _ = vg_sys::status::set("init", vg_sys::status::State::Up, "stage usb: vendor_boot modules only");
@@ -317,6 +319,7 @@ pub fn bring_up(cfg: &InitConfig) {
     mount_super_partitions(cfg, &params);
     mount_physical_partitions(cfg, &params);
     link_firmware(&cfg.firmware.search);
+    probe::check("partitions");
     if cfg.bringup.stage == Stage::Partitions {
         stage("done (partitions)");
         let _ = vg_sys::status::set("init", vg_sys::status::State::Up, "stage partitions: no vendor_dlkm modules");
@@ -326,6 +329,7 @@ pub fn bring_up(cfg: &InitConfig) {
     stage("second-stage modules");
     let rest = expand_dirs(cfg.modules.dirs.get(1..).unwrap_or(&[]));
     load_modules(&rest, &["modules.load".to_string()], &cfg.modules.blocklist, "second-stage");
+    probe::check("second-stage");
     stage("done (full)");
     let _ = vg_sys::status::set("init", vg_sys::status::State::Up, "all stages done");
 }

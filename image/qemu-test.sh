@@ -100,6 +100,6 @@ if [ -n "$SHOT" ]; then
 	cp "$WORK/shot.ppm" "$SHOT"
 	touch 13107 19660 0
 fi
-mon "quit" || kill "$QEMU"
+mon "quit" 2>/dev/null || kill "$QEMU" 2>/dev/null || true
 wait "$QEMU" || true
 cat "$WORK/serial.log"
