@@ -13,7 +13,7 @@ product = "Vanguard OS"
 [partitions]
 # Logical partitions inside "super", mapped and mounted READ-ONLY.
 # The active slot suffix (_a or _b) is added automatically.
-logical = ["vendor:/vendor", "vendor_dlkm:/vendor_dlkm", "odm:/odm"]
+logical = ["vendor:/vendor", "vendor_dlkm:/vendor_dlkm", "system_dlkm:/system_dlkm", "odm:/odm"]
 # Physical partitions, mounted READ-ONLY: "name:mountpoint:fstype[,fstype]".
 physical = [
   "modem:/vendor/firmware_mnt:vfat",
@@ -25,8 +25,17 @@ physical = [
 # Each directory holds a modules.load list (same format Android uses).
 # The first is loaded before the partitions are mounted (it comes from the
 # vendor_boot ramdisk); the rest after.
-dirs = ["/lib/modules", "/vendor_dlkm/lib/modules", "/vendor/lib/modules"]
+# "/*" means every sub-directory (system_dlkm keeps modules under the kernel version).
+dirs = ["/lib/modules", "/system_dlkm/lib/modules/*", "/vendor_dlkm/lib/modules", "/vendor/lib/modules"]
 blocklist = []
+# Lists read from the first directory. The USB controller's modules are only
+# in modules.load.recovery on this phone.
+first_stage_lists = ["modules.load", "modules.load.recovery"]
+# Loaded first (with modules.dep dependencies) so the USB console comes up early.
+early = [
+  "phy_msm_snps_eusb2", "phy_msm_m31_eusb2", "phy_qcom_eusb2_repeater", "phy_qcom_m31_eusb2",
+  "repeater", "repeater_qti_pmic_eusb2", "phy_msm_ssusb_qmp", "dwc3_msm",
+]
 
 [firmware]
 # Linked into /lib/firmware in this order; the first file with a name wins.

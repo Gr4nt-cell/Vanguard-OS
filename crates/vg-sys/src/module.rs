@@ -3,7 +3,7 @@
 //! the `.ko` files, and `modules.blocklist` names modules to skip.
 
 use crate::cstr;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
@@ -61,40 +61,122 @@ pub fn parse_load_list(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Loads every module named in `<dir>/modules.load`, in order. Failures are
-/// collected rather than fatal: on a phone a few modules always fail without
-/// Android's userspace, and the rest must still load.
-pub fn load_list(dir: &Path, extra_blocklist: &HashSet<String>) -> io::Result<LoadReport> {
-    let list = std::fs::read_to_string(dir.join("modules.load"))?;
+fn blocklist_for(dir: &Path, extra: &HashSet<String>) -> HashSet<String> {
     let mut block = std::fs::read_to_string(dir.join("modules.blocklist"))
         .map(|t| parse_blocklist(&t))
         .unwrap_or_default();
-    block.extend(extra_blocklist.iter().cloned());
+    block.extend(extra.iter().cloned());
+    block
+}
 
-    let mut report = LoadReport::default();
-    for entry in parse_load_list(&list) {
-        if block.contains(&module_name(&entry)) {
+/// Resolves a list entry or modules.dep path to a file in `dir`.
+fn resolve(dir: &Path, entry: &str) -> PathBuf {
+    let path: PathBuf = if entry.starts_with('/') { entry.into() } else { dir.join(entry) };
+    // Lists may name "foo.ko" while the file sits elsewhere in the directory.
+    if path.exists() {
+        path
+    } else {
+        dir.join(Path::new(entry).file_name().unwrap_or_default())
+    }
+}
+
+fn load_entries(dir: &Path, entries: &[String], block: &HashSet<String>, report: &mut LoadReport) {
+    for entry in entries {
+        if block.contains(&module_name(entry)) {
             report.skipped += 1;
             continue;
         }
-        let path: PathBuf = if entry.starts_with('/') {
-            entry.clone().into()
-        } else {
-            dir.join(&entry)
-        };
-        // modules.load may name "foo.ko" while the file sits in a sub-directory.
-        let path = if path.exists() {
-            path
-        } else {
-            dir.join(Path::new(&entry).file_name().unwrap_or_default())
-        };
-        match load_module(&path, "") {
+        match load_module(&resolve(dir, entry), "") {
             Ok(true) => report.loaded += 1,
             Ok(false) => report.already += 1,
-            Err(e) => report.failed.push((entry, e.to_string())),
+            Err(e) => report.failed.push((entry.clone(), e.to_string())),
         }
     }
+}
+
+/// Loads every module named in `<dir>/<list>` (e.g. `modules.load` or
+/// `modules.load.recovery`), in order. Failures are collected rather than
+/// fatal: on a phone a few modules always fail without Android's
+/// userspace, and the rest must still load.
+pub fn load_list_file(dir: &Path, list: &str, extra_blocklist: &HashSet<String>) -> io::Result<LoadReport> {
+    let text = std::fs::read_to_string(dir.join(list))?;
+    let mut report = LoadReport::default();
+    load_entries(dir, &parse_load_list(&text), &blocklist_for(dir, extra_blocklist), &mut report);
     Ok(report)
+}
+
+/// Loads `<dir>/modules.load`.
+pub fn load_list(dir: &Path, extra_blocklist: &HashSet<String>) -> io::Result<LoadReport> {
+    load_list_file(dir, "modules.load", extra_blocklist)
+}
+
+/// Parses `modules.dep` ("path.ko: dep1.ko dep2.ko") into module name ->
+/// (path, dependency paths).
+pub fn parse_dep(text: &str) -> HashMap<String, (String, Vec<String>)> {
+    let mut out = HashMap::new();
+    for line in text.lines() {
+        if let Some((m, deps)) = line.split_once(':') {
+            let m = m.trim();
+            if m.is_empty() {
+                continue;
+            }
+            out.insert(module_name(m), (m.to_string(), deps.split_whitespace().map(String::from).collect()));
+        }
+    }
+    out
+}
+
+/// Orders `names` and everything they depend on (per modules.dep) so each
+/// module comes after its dependencies. Unknown names are returned as-is
+/// ("<name>.ko") so loading reports them as missing.
+pub fn with_dependencies(dep: &HashMap<String, (String, Vec<String>)>, names: &[String]) -> Vec<String> {
+    fn visit(n: &str, dep: &HashMap<String, (String, Vec<String>)>, seen: &mut HashSet<String>, out: &mut Vec<String>) {
+        let key = module_name(n);
+        if !seen.insert(key.clone()) {
+            return;
+        }
+        match dep.get(&key) {
+            Some((path, deps)) => {
+                for d in deps {
+                    visit(d, dep, seen, out);
+                }
+                out.push(path.clone());
+            }
+            None => out.push(format!("{key}.ko")),
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for n in names {
+        visit(n, dep, &mut seen, &mut out);
+    }
+    out
+}
+
+/// Loads specific modules by name from `dir`, with their modules.dep
+/// dependencies first. Used to bring up USB before the full lists.
+pub fn load_named(dir: &Path, names: &[String], extra_blocklist: &HashSet<String>) -> LoadReport {
+    let mut dep = std::fs::read_to_string(dir.join("modules.dep"))
+        .map(|t| parse_dep(&t))
+        .unwrap_or_default();
+    // Modules missing from modules.dep: find the file by module name, since
+    // file names use '-' where module names use '_'.
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let file = e.file_name().to_string_lossy().to_string();
+            if file.contains(".ko") {
+                dep.entry(module_name(&file)).or_insert_with(|| (file.clone(), Vec::new()));
+            }
+        }
+    }
+    let mut report = LoadReport::default();
+    load_entries(
+        dir,
+        &with_dependencies(&dep, names),
+        &blocklist_for(dir, extra_blocklist),
+        &mut report,
+    );
+    report
 }
 
 #[cfg(test)]
@@ -105,6 +187,35 @@ mod tests {
     fn names() {
         assert_eq!(module_name("kernel/drivers/foo-bar.ko"), "foo_bar");
         assert_eq!(module_name("virtio_gpu.ko.zst"), "virtio_gpu");
+    }
+
+    #[test]
+    fn dependency_order() {
+        let dep = parse_dep(
+            "/lib/modules/dwc3-msm.ko: /lib/modules/repeater.ko /lib/modules/phy-generic.ko\n/lib/modules/repeater.ko: /lib/modules/phy-generic.ko\n/lib/modules/phy-generic.ko:\n",
+        );
+        let order = with_dependencies(&dep, &["dwc3_msm".to_string(), "phy_generic".to_string(), "ghost".to_string()]);
+        assert_eq!(
+            order,
+            vec![
+                "/lib/modules/phy-generic.ko",
+                "/lib/modules/repeater.ko",
+                "/lib/modules/dwc3-msm.ko",
+                "ghost.ko"
+            ]
+        );
+    }
+
+    #[test]
+    fn named_modules_found_without_modules_dep() {
+        let d = std::env::temp_dir().join(format!("vg-mod-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("phy-msm-snps-eusb2.ko"), b"not a module").unwrap();
+        let r = load_named(&d, &["phy_msm_snps_eusb2".to_string()], &HashSet::new());
+        // Found (so the kernel was asked and refused it), not "No such file".
+        assert_eq!(r.failed.len(), 1);
+        assert_eq!(r.failed[0].0, "phy-msm-snps-eusb2.ko");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

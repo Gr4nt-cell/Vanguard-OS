@@ -71,32 +71,49 @@ pub fn set_hostname(name: &str) {
     }
 }
 
-pub fn load_modules(dirs: &[String], blocklist: &[String], stage: &str) -> usize {
+fn report(stage: &str, what: &str, r: &vg_sys::module::LoadReport) {
+    info!(
+        "{stage} modules from {what}: {} loaded, {} already present, {} blocklisted, {} failed",
+        r.loaded,
+        r.already,
+        r.skipped,
+        r.failed.len()
+    );
+    for (m, e) in r.failed.iter().take(40) {
+        warn!("  module {m}: {e}");
+    }
+}
+
+/// Loads each `list` file found in each directory, in order.
+pub fn load_modules(dirs: &[String], lists: &[String], blocklist: &[String], stage: &str) -> usize {
     let block: HashSet<String> = blocklist.iter().map(|n| vg_sys::module::module_name(n)).collect();
     let mut loaded = 0;
     for dir in dirs {
         let p = Path::new(dir);
-        if !p.join("modules.load").exists() {
-            continue;
-        }
-        match vg_sys::module::load_list(p, &block) {
-            Ok(r) => {
-                info!(
-                    "{stage} modules from {dir}: {} loaded, {} already present, {} blocklisted, {} failed",
-                    r.loaded,
-                    r.already,
-                    r.skipped,
-                    r.failed.len()
-                );
-                for (m, e) in r.failed.iter().take(40) {
-                    warn!("  module {m}: {e}");
-                }
-                loaded += r.loaded;
+        for list in lists {
+            if !p.join(list).exists() {
+                continue;
             }
-            Err(e) => warn!("{stage} modules from {dir}: {e}"),
+            match vg_sys::module::load_list_file(p, list, &block) {
+                Ok(r) => {
+                    report(stage, &format!("{dir}/{list}"), &r);
+                    loaded += r.loaded;
+                }
+                Err(e) => warn!("{stage} modules from {dir}/{list}: {e}"),
+            }
         }
     }
     loaded
+}
+
+/// Loads the named modules (and their dependencies) from `dir`.
+pub fn load_early_modules(dir: &str, names: &[String], blocklist: &[String]) {
+    if names.is_empty() || !Path::new(dir).is_dir() {
+        return;
+    }
+    let block: HashSet<String> = blocklist.iter().map(|n| vg_sys::module::module_name(n)).collect();
+    let r = vg_sys::module::load_named(Path::new(dir), names, &block);
+    report("early", dir, &r);
 }
 
 fn mount_readonly(dev: &str, target: &str, fstypes: &[&str]) -> Result<String, String> {
@@ -283,12 +300,13 @@ pub fn bring_up(cfg: &InitConfig) {
         usb::spawn_watcher(cfg.usb.clone());
     }
 
+    let first: Vec<String> = expand_dirs(&cfg.modules.dirs[..1.min(cfg.modules.dirs.len())]);
+    if let Some(dir) = first.first() {
+        stage("early modules (USB)");
+        load_early_modules(dir, &cfg.modules.early, &cfg.modules.blocklist);
+    }
     stage("first-stage modules");
-    load_modules(
-        &expand_dirs(&cfg.modules.dirs[..1.min(cfg.modules.dirs.len())]),
-        &cfg.modules.blocklist,
-        "first-stage",
-    );
+    load_modules(&first, &cfg.modules.first_stage_lists, &cfg.modules.blocklist, "first-stage");
     if cfg.bringup.stage == Stage::Usb {
         stage("done (usb only)");
         let _ = vg_sys::status::set("init", vg_sys::status::State::Up, "stage usb: vendor_boot modules only");
@@ -307,7 +325,7 @@ pub fn bring_up(cfg: &InitConfig) {
 
     stage("second-stage modules");
     let rest = expand_dirs(cfg.modules.dirs.get(1..).unwrap_or(&[]));
-    load_modules(&rest, &cfg.modules.blocklist, "second-stage");
+    load_modules(&rest, &["modules.load".to_string()], &cfg.modules.blocklist, "second-stage");
     stage("done (full)");
     let _ = vg_sys::status::set("init", vg_sys::status::State::Up, "all stages done");
 }

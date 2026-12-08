@@ -133,6 +133,36 @@ pub struct ModuleConfig {
     /// Extra module names never to load.
     #[serde(default)]
     pub blocklist: Vec<String>,
+    /// List files read from the first directory (the vendor_boot ramdisk),
+    /// in order. On the Xiaomi 17 Pro Max the USB controller's modules are
+    /// only in modules.load.recovery (a superset of modules.load).
+    #[serde(default = "default_first_stage_lists")]
+    pub first_stage_lists: Vec<String>,
+    /// Modules loaded before anything else, with their modules.dep
+    /// dependencies, so the USB console comes up as early as possible.
+    #[serde(default = "default_early")]
+    pub early: Vec<String>,
+}
+
+fn default_first_stage_lists() -> Vec<String> {
+    vec!["modules.load".into(), "modules.load.recovery".into()]
+}
+
+/// The Xiaomi 17 Pro Max USB controller (a600000.dwc3): its PHYs and
+/// repeaters first, then the Qualcomm glue driver.
+fn default_early() -> Vec<String> {
+    [
+        "phy_msm_snps_eusb2",
+        "phy_msm_m31_eusb2",
+        "phy_qcom_eusb2_repeater",
+        "phy_qcom_m31_eusb2",
+        "repeater",
+        "repeater_qti_pmic_eusb2",
+        "phy_msm_ssusb_qmp",
+        "dwc3_msm",
+    ]
+    .map(String::from)
+    .to_vec()
 }
 
 impl Default for ModuleConfig {
@@ -140,6 +170,8 @@ impl Default for ModuleConfig {
         ModuleConfig {
             dirs: default_module_dirs(),
             blocklist: Vec::new(),
+            first_stage_lists: default_first_stage_lists(),
+            early: default_early(),
         }
     }
 }
