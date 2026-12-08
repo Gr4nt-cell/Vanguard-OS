@@ -6,6 +6,7 @@
 //! vendor ramdisk from `vendor_boot` first and our ramdisk after it, so files
 //! in our ramdisk (including `/init`) win.
 
+pub mod avb;
 pub mod cpio;
 
 use std::io;

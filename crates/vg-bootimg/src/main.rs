@@ -3,17 +3,18 @@
 //!
 //!   vg-bootimg info <boot.img | vendor_boot.img>
 //!   vg-bootimg vendor-ramdisk <vendor_boot.img> <out>
+//!   vg-bootimg avb-info <vbmeta.img | partition.img>
 //!   vg-bootimg extract-kernel <boot.img> <out>
 //!   vg-bootimg cpio <dir> <out.cpio>
 //!   vg-bootimg ls <ramdisk.cpio>
 //!   vg-bootimg pack --base <stock-boot.img> --ramdisk <cpio> [--cmdline "..."] [--append-cmdline "..."] -o <out.img>
 
 use std::process::ExitCode;
-use vg_bootimg::{compression, cpio, BootImage, VendorBoot};
+use vg_bootimg::{avb, compression, cpio, BootImage, VendorBoot};
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  vg-bootimg info <boot.img | vendor_boot.img>\n  vg-bootimg vendor-ramdisk <vendor_boot.img> <out>\n  vg-bootimg extract-kernel <boot.img> <out>\n  vg-bootimg cpio <dir> <out.cpio>\n  vg-bootimg ls <ramdisk.cpio>\n  vg-bootimg pack --base <stock-boot.img> --ramdisk <cpio> [--cmdline STR] [--append-cmdline STR] -o <out.img>"
+        "usage:\n  vg-bootimg info <boot.img | vendor_boot.img>\n  vg-bootimg vendor-ramdisk <vendor_boot.img> <out>\n  vg-bootimg avb-info <vbmeta.img | partition.img>\n  vg-bootimg extract-kernel <boot.img> <out>\n  vg-bootimg cpio <dir> <out.cpio>\n  vg-bootimg ls <ramdisk.cpio>\n  vg-bootimg pack --base <stock-boot.img> --ramdisk <cpio> [--cmdline STR] [--append-cmdline STR] -o <out.img>"
     );
     ExitCode::from(2)
 }
@@ -46,6 +47,32 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("kernel         : {} bytes, {}", img.kernel.len(), compression(&img.kernel));
             println!("ramdisk        : {} bytes, {}", img.ramdisk.len(), compression(&img.ramdisk));
             println!("signature      : {} bytes", img.signature.len());
+            Ok(())
+        }
+        Some("avb-info") if args.len() == 2 => {
+            let bytes = std::fs::read(&args[1]).map_err(err)?;
+            let (footer, meta) = avb::read(&bytes).map_err(err)?;
+            println!("file size            : {} bytes", bytes.len());
+            match footer {
+                Some(f) => println!("AVB footer           : original image size {} bytes", f.original_image_size),
+                None => println!("AVB footer           : none (a vbmeta image)"),
+            }
+            println!(
+                "flags                : {} (verification {}, hashtree {})",
+                meta.flags,
+                if meta.verification_disabled() { "DISABLED" } else { "on" },
+                if meta.hashtree_disabled() { "DISABLED" } else { "on" }
+            );
+            println!("rollback index       : {}", meta.rollback_index);
+            for h in &meta.hashes {
+                println!(
+                    "hash descriptor      : {:<14} image size {} bytes ({})",
+                    h.partition, h.image_size, h.algorithm
+                );
+            }
+            for c in &meta.chained {
+                println!("chained partition    : {c}");
+            }
             Ok(())
         }
         Some("vendor-ramdisk") if args.len() == 3 => {
