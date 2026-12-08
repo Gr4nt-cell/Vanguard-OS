@@ -16,6 +16,9 @@ vg-sys = { path = "crates/vg-sys" }
 vg-service = { path = "crates/vg-service" }
 vg-lp = { path = "crates/vg-lp" }
 vg-bootimg = { path = "crates/vg-bootimg" }
+vg-panel = { path = "crates/vg-panel" }
+vg-gfx = { path = "crates/vg-gfx" }
+vg-shell = { path = "crates/vg-shell" }
 
 [profile.release]
 opt-level = "s"

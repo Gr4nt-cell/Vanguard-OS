@@ -1,0 +1,17 @@
+[package]
+name = "vg-shell-desktop"
+description = "Runs the Vanguard shell in a desktop window (Linux, Windows, macOS), or renders it headless to PNG files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vanguard-shell-desktop"
+path = "src/main.rs"
+
+[dependencies]
+vg-shell.workspace = true
+vg-gfx.workspace = true
+winit = "0.30"
+softbuffer = "0.4"
+png = "0.17"

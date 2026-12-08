@@ -56,9 +56,15 @@ What should happen, in order:
 
 1. The Xiaomi unlocked-bootloader warning, as usual.
 2. The screen may go black for 5 to 20 seconds while vendor modules load.
-3. The Vanguard boot screen: logo, and four status rows (display, touch,
-   Wi-Fi, modem). Touch the screen: a circle follows your finger and the
-   touch row turns green.
+3. The Vanguard lock screen: date, a big clock, and a status card for
+   Wi-Fi and the modem. Swipe up to unlock. The **System** app on the home
+   screen shows the same four hardware rows as the step-2 boot screen
+   (display, touch, Wi-Fi, modem). The power button turns the screen off
+   and on. (The clock may read 1970 until network time is added.)
+
+   If the shell misbehaves, build with `image/build.sh --stock-boot ...
+   --boot-screen` to get the plain step-2 boot screen instead: it draws a
+   circle under your finger, which is the simplest touch test.
 
 To get back to HyperOS: `vgctl reboot` from the shell below, or hold Power
 for about 10 seconds. To get back to fastboot: `vgctl reboot bootloader`.
@@ -89,6 +95,7 @@ ls /sys/class/remoteproc/ /sys/class/net/ /dev/dri/ /dev/input/
 | `fastboot boot` errors out | The bootloader refused the image | Send the exact message |
 | Phone boots straight into HyperOS | The bootloader ignored our ramdisk, or Vanguard crashed and the phone rebooted | Check `lsusb` (Linux) or Device Manager during boot for a "Vanguard OS" USB device; send what you see |
 | Stays on the Xiaomi logo / black, but the USB shell works | Display driver didn't take our mode | Run the commands in step 5 |
+| Picture appears but touches do nothing or land in the wrong place | Touch panel is rotated or scaled differently from the screen | Send `cat /run/log/*.log` and a photo; it is a one-line fix |
 | Black screen and no USB device | Init didn't get far enough | We add an earlier debug path; nothing to fix on the phone |
 
 ### Fallback: flashing `init_boot` (do not do this without checking first)
@@ -129,7 +136,7 @@ bootloader ─▶ stock GKI kernel ─▶ vendor_boot ramdisk + Vanguard ramdisk
    ─▶ read super metadata ─▶ dm-linear vendor_a, vendor_dlkm_a, odm_a (read-only)
    ─▶ mount modem/dsp/bluetooth firmware (read-only) ─▶ link /lib/firmware
    ─▶ load vendor_dlkm modules (display, touch, Wi-Fi, modem drivers)
-   ─▶ start services: display, netd, radiod, console, usbnet
+   ─▶ start services: shell, netd, radiod, console, usbnet
 ```
 
 The root filesystem is the RAM disk itself (Alpine + Vanguard), so nothing

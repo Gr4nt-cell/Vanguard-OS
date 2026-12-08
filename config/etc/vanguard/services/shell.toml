@@ -1,0 +1,4 @@
+# The Vanguard shell: lock screen, home screen, app switcher.
+name = "shell"
+exec = ["/usr/libexec/vanguard/vanguard-shell"]
+restart = "always"

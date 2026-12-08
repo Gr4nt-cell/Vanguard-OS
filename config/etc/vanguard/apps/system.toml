@@ -1,0 +1,7 @@
+# Live hardware status (display, touch, Wi-Fi, modem), as on the boot screen.
+id = "system"
+name = "System"
+icon = "system"
+colors = ["#46e3cd", "#167f93"]
+builtin = "system"
+order = 60

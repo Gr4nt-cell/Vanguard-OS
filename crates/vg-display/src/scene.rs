@@ -2,7 +2,7 @@
 //! block, and a glow under each finger so touch can be checked by eye.
 
 use crate::canvas::{Canvas, Rgb};
-use crate::input::Touch;
+use vg_panel::input::Touch;
 use vg_sys::status::State;
 
 pub struct Row {

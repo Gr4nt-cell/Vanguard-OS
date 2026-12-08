@@ -1,0 +1,6 @@
+id = "calculator"
+name = "Calculator"
+icon = "calculator"
+colors = ["#ffc35c", "#ff6a2b"]
+builtin = "calculator"
+order = 50

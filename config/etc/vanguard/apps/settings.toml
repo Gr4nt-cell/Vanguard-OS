@@ -1,0 +1,7 @@
+id = "settings"
+name = "Settings"
+icon = "settings"
+colors = ["#9aa3b8", "#4b5266"]
+builtin = "settings"
+dock = true
+order = 30
