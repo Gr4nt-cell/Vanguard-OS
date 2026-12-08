@@ -9,7 +9,7 @@ HyperOS.
 
 ## 1. What you need
 
-- A Linux computer, or WSL2 on Windows (the build uses Linux tools).
+- A Linux computer, or WSL2 on Windows (the build uses Linux tools). On Windows, follow [WINDOWS-WSL.md](WINDOWS-WSL.md) instead of this page for steps 1 to 5.
 - Rust (`rustup`), `curl`, `tar`, `gzip`, `sudo`.
 - Android platform-tools (`adb`, `fastboot`) on the computer you plug the phone into.
 - **The `boot.img` from your backup, for the HyperOS build that is installed now**
