@@ -1,0 +1,9 @@
+[package]
+name = "vg-sys"
+description = "Small, safe wrappers over the Linux syscalls Vanguard's system services need"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc.workspace = true

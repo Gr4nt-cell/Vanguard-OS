@@ -1,0 +1,3 @@
+name = "radiod"
+exec = ["/usr/libexec/vanguard/vanguard-radiod"]
+restart = "always"

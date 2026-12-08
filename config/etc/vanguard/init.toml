@@ -1,0 +1,53 @@
+# vanguard-init settings. Every key is optional; these are the defaults.
+
+hostname = "vanguard"
+
+[usb]
+# USB serial console: plug the phone into a computer and open
+# /dev/ttyACM0 (Linux/macOS) or the new COM port (Windows) for a shell.
+serial_console = true
+vendor_id = "0x1d6b"
+product_id = "0x0104"
+product = "Vanguard OS"
+
+[partitions]
+# Logical partitions inside "super", mapped and mounted READ-ONLY.
+# The active slot suffix (_a or _b) is added automatically.
+logical = ["vendor:/vendor", "vendor_dlkm:/vendor_dlkm", "system_dlkm:/system_dlkm", "odm:/odm"]
+# Physical partitions, mounted READ-ONLY: "name:mountpoint:fstype[,fstype]".
+physical = [
+  "modem:/vendor/firmware_mnt:vfat",
+  "dsp:/vendor/dsp:ext4,erofs",
+  "bluetooth:/vendor/bt_firmware:vfat",
+]
+
+[modules]
+# Each directory holds a modules.load list (same format Android uses).
+# The first is loaded before the partitions are mounted (it comes from the
+# vendor_boot ramdisk); the rest after.
+# "/*" means every sub-directory (system_dlkm keeps modules under the kernel version).
+dirs = ["/lib/modules", "/system_dlkm/lib/modules/*", "/vendor_dlkm/lib/modules", "/vendor/lib/modules"]
+blocklist = []
+# Lists read from the first directory: what Android's first stage loads in a
+# normal boot. modules.load.recovery is a recovery-only superset; add it only
+# to experiment.
+first_stage_lists = ["modules.load"]
+# USB controller modules (only listed in modules.load.recovery on this phone),
+# loaded with their modules.dep dependencies right after first_stage_lists.
+# early_first = true loads them before first_stage_lists instead.
+early_first = false
+early = [
+  "phy_msm_snps_eusb2", "phy_msm_m31_eusb2", "phy_qcom_eusb2_repeater", "phy_qcom_m31_eusb2",
+  "repeater", "repeater_qti_pmic_eusb2", "phy_msm_ssusb_qmp", "dwc3_msm",
+]
+
+[firmware]
+# Linked into /lib/firmware in this order; the first file with a name wins.
+search = [
+  "/odm/firmware",
+  "/vendor/firmware",
+  "/vendor/firmware_mnt/image",
+  "/vendor/firmware_mnt",
+  "/vendor/dsp",
+  "/vendor/bt_firmware/image",
+]

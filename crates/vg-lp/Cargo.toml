@@ -1,0 +1,10 @@
+[package]
+name = "vg-lp"
+description = "Reads Android dynamic-partition (super) metadata and maps partitions with device-mapper"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc.workspace = true
+vg-sys.workspace = true

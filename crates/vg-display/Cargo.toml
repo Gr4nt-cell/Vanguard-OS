@@ -1,0 +1,14 @@
+[package]
+name = "vg-display"
+description = "vanguard-display: the boot screen. Drives the panel through DRM/KMS (or fbdev) and shows touches and hardware status"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vanguard-display"
+path = "src/main.rs"
+
+[dependencies]
+libc.workspace = true
+vg-sys.workspace = true

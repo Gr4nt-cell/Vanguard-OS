@@ -1,0 +1,9 @@
+[package]
+name = "vgctl"
+description = "Command-line control for Vanguard OS: status, reboot, power off"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vg-sys.workspace = true

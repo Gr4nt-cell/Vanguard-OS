@@ -1,0 +1,18 @@
+[package]
+name = "vg-init"
+description = "vanguard-init: PID 1 for Vanguard OS (hardware bring-up and service supervisor)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vanguard-init"
+path = "src/main.rs"
+
+[dependencies]
+libc.workspace = true
+serde.workspace = true
+toml.workspace = true
+vg-sys.workspace = true
+vg-service.workspace = true
+vg-lp.workspace = true

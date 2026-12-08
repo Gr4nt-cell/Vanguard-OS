@@ -1,0 +1,5 @@
+# USB network (172.16.42.1) with DHCP and telnet, for copying files and a
+# second shell. Bring-up only, like the console.
+name = "usbnet"
+exec = ["/usr/libexec/vanguard/usbnet.sh"]
+restart = "always"

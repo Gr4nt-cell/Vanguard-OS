@@ -1,0 +1,18 @@
+# Wi-Fi for vanguard-netd.
+interface = "wlan0"
+
+# Qualcomm phones often load the Wi-Fi driver from Android init scripts
+# rather than modules.load. If wlan0 never appears, find the driver with
+#   ls /vendor_dlkm/lib/modules | grep -i -E 'wlan|cld|cnss'
+# and list it here, e.g. "/vendor_dlkm/lib/modules/qca_cld3_peach.ko".
+modules = []
+
+# sysfs switches some vendor kernels need before the chip powers on.
+power_on = []
+
+interface_timeout_secs = 30
+
+# Add your network (this file stays on the phone's RAM disk only):
+# [[network]]
+# ssid = "MyNetwork"
+# psk = "password"
